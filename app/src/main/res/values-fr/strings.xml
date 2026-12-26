@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Campo Libre</string>
+    <string name="cd_app_logo">Emblème boussole Campo Libre</string>
+    <string name="cd_engine_status">État du moteur actif et mémoire</string>
+    <string name="cd_theme_toggle">Basculer thème sombre et clair</string>
+    <string name="nav_ask">Demander</string>
+    <string name="nav_library">Bibliothèque</string>
+    <string name="nav_map">Carte</string>
+    <string name="nav_games">Jeux</string>
+    <string name="nav_packs">Boutique</string>
+    <string name="store_title">Boutique</string>
+    <string name="games_title">Jeux</string>
+    <string name="cd_store_more_menu">Menu boutique et paramètres</string>
+    <string name="cd_store_search">Rechercher dans la boutique</string>
+    <string name="cd_games_search">Rechercher des jeux</string>
+</resources>

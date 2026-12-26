@@ -1,0 +1,6 @@
+{
+  "name": "Campo Libre",
+  "description": "Offline-first field research, local document RAG, knowledge base, weather & navigation companion inspired by Project NOMAD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

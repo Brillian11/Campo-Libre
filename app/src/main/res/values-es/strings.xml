@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Campo Libre</string>
+    <string name="cd_app_logo">Emblema de brújula Campo Libre</string>
+    <string name="cd_engine_status">Estado del motor activo y memoria</string>
+    <string name="cd_theme_toggle">Alternar tema oscuro y claro</string>
+    <string name="nav_ask">Preguntar</string>
+    <string name="nav_library">Biblioteca</string>
+    <string name="nav_map">Mapa</string>
+    <string name="nav_games">Juegos</string>
+    <string name="nav_packs">Tienda</string>
+    <string name="store_title">Tienda</string>
+    <string name="games_title">Juegos</string>
+    <string name="cd_store_more_menu">Menú de tienda y ajustes</string>
+    <string name="cd_store_search">Buscar tienda</string>
+    <string name="cd_games_search">Buscar juegos</string>
+</resources>

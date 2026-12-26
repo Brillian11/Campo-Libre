@@ -1,0 +1,43 @@
+{
+  "version": 8,
+  "name": "Marine & Nautical",
+  "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+  "sources": {
+    "esri-ocean": {
+      "type": "raster",
+      "tiles": [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}"
+      ],
+      "tileSize": 256,
+      "minzoom": 0,
+      "maxzoom": 13,
+      "attribution": "Tiles © Esri Ocean Basemap"
+    },
+    "openseamap": {
+      "type": "raster",
+      "tiles": [
+        "https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png"
+      ],
+      "tileSize": 256,
+      "minzoom": 0,
+      "maxzoom": 18,
+      "attribution": "Seamarks © OpenSeaMap"
+    }
+  },
+  "layers": [
+    {
+      "id": "nautical-ocean-layer",
+      "type": "raster",
+      "source": "esri-ocean",
+      "minzoom": 0,
+      "maxzoom": 21
+    },
+    {
+      "id": "nautical-seamark-layer",
+      "type": "raster",
+      "source": "openseamap",
+      "minzoom": 0,
+      "maxzoom": 21
+    }
+  ]
+}

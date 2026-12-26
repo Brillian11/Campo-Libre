@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Campo Libre</string>
+    <string name="cd_app_logo">شعار بوصلة Campo Libre</string>
+    <string name="cd_engine_status">حالة المحرك النشط والذاكرة</string>
+    <string name="cd_theme_toggle">تبديل الوضع الداكن والفاتح</string>
+    <string name="nav_ask">اسأل</string>
+    <string name="nav_library">المكتبة</string>
+    <string name="nav_map">الخريطة</string>
+    <string name="nav_games">الألعاب</string>
+    <string name="nav_packs">المتجر</string>
+    <string name="store_title">المتجر</string>
+    <string name="games_title">الألعاب</string>
+    <string name="cd_store_more_menu">قائمة المتجر والإعدادات</string>
+    <string name="cd_store_search">البحث في المتجر</string>
+    <string name="cd_games_search">البحث في الألعاب</string>
+</resources>

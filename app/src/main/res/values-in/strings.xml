@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Campo Libre</string>
+    <string name="cd_app_logo">Emblem kompas Campo Libre</string>
+    <string name="cd_engine_status">Status mesin aktif dan pengatur memori</string>
+    <string name="cd_theme_toggle">Ganti tema gelap ekspedisi dan terang</string>
+    <string name="nav_ask">Tanya</string>
+    <string name="nav_library">Pustaka</string>
+    <string name="nav_map">Peta</string>
+    <string name="nav_games">Gim</string>
+    <string name="nav_packs">Toko</string>
+    <string name="store_title">Toko</string>
+    <string name="games_title">Gim</string>
+    <string name="cd_store_more_menu">Menu toko dan pengaturan</string>
+    <string name="cd_store_search">Cari toko</string>
+    <string name="cd_games_search">Cari gim</string>
+</resources>

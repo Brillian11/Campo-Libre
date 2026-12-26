@@ -1,0 +1,66 @@
+{
+  "version": 8,
+  "name": "Esri Hybrid (Satellite + Streets & Labels)",
+  "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+  "sources": {
+    "esri-satellite-source": {
+      "type": "raster",
+      "tiles": [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+      ],
+      "tileSize": 256,
+      "minzoom": 0,
+      "maxzoom": 19,
+      "attribution": "Tiles © Esri — World Imagery"
+    },
+    "esri-transportation-source": {
+      "type": "raster",
+      "tiles": [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}"
+      ],
+      "tileSize": 256,
+      "minzoom": 0,
+      "maxzoom": 19,
+      "attribution": "Roads © Esri — World Transportation"
+    },
+    "esri-boundaries-places-source": {
+      "type": "raster",
+      "tiles": [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"
+      ],
+      "tileSize": 256,
+      "minzoom": 0,
+      "maxzoom": 19,
+      "attribution": "Labels © Esri — Boundaries & Places"
+    }
+  },
+  "layers": [
+    {
+      "id": "esri-hybrid-imagery",
+      "type": "raster",
+      "source": "esri-satellite-source",
+      "minzoom": 0,
+      "maxzoom": 21
+    },
+    {
+      "id": "esri-hybrid-transportation",
+      "type": "raster",
+      "source": "esri-transportation-source",
+      "minzoom": 0,
+      "maxzoom": 21,
+      "paint": {
+        "raster-opacity": 0.94
+      }
+    },
+    {
+      "id": "esri-hybrid-labels",
+      "type": "raster",
+      "source": "esri-boundaries-places-source",
+      "minzoom": 0,
+      "maxzoom": 21,
+      "paint": {
+        "raster-opacity": 0.98
+      }
+    }
+  ]
+}

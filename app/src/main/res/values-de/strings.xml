@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Campo Libre</string>
+    <string name="cd_app_logo">Campo Libre Kompass-Emblem</string>
+    <string name="cd_engine_status">Aktiver Engine- und Speicherstatus</string>
+    <string name="cd_theme_toggle">Zwischen dunklem und hellem Design wechseln</string>
+    <string name="nav_ask">Fragen</string>
+    <string name="nav_library">Bibliothek</string>
+    <string name="nav_map">Karte</string>
+    <string name="nav_games">Spiele</string>
+    <string name="nav_packs">Store</string>
+    <string name="store_title">Store</string>
+    <string name="games_title">Spiele</string>
+    <string name="cd_store_more_menu">Store-Menü und Einstellungen</string>
+    <string name="cd_store_search">Store durchsuchen</string>
+    <string name="cd_games_search">Spiele durchsuchen</string>
+</resources>

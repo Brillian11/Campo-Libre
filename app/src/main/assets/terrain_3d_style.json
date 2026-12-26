@@ -1,0 +1,50 @@
+{
+  "version": 8,
+  "name": "3D Terrain",
+  "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+  "sources": {
+    "esri-sat-3d": {
+      "type": "raster",
+      "tiles": [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+      ],
+      "tileSize": 256,
+      "minzoom": 0,
+      "maxzoom": 19,
+      "attribution": "Tiles © Esri — Source: Esri, USGS, Maxar, Earthstar Geographics"
+    },
+    "aws-terrarium-dem": {
+      "type": "raster-dem",
+      "tiles": [
+        "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+      ],
+      "encoding": "terrarium",
+      "tileSize": 256,
+      "minzoom": 0,
+      "maxzoom": 15,
+      "attribution": "Elevation © Mapzen / AWS Open Data Terrarium"
+    }
+  },
+  "layers": [
+    {
+      "id": "terrain-3d-base",
+      "type": "raster",
+      "source": "esri-sat-3d",
+      "minzoom": 0,
+      "maxzoom": 21
+    },
+    {
+      "id": "terrain-3d-hillshade",
+      "type": "hillshade",
+      "source": "aws-terrarium-dem",
+      "minzoom": 0,
+      "maxzoom": 18,
+      "paint": {
+        "hillshade-exaggeration": 0.72,
+        "hillshade-shadow-color": "#0F172A",
+        "hillshade-highlight-color": "#FFF7ED",
+        "hillshade-accent-color": "#334155"
+      }
+    }
+  ]
+}

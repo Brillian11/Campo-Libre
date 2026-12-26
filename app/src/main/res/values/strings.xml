@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Campo Libre</string>
+    <string name="cd_app_logo">Campo Libre compass emblem</string>
+    <string name="cd_engine_status">Active engine and memory governor status</string>
+    <string name="cd_theme_toggle">Toggle expedition dark and daylight theme</string>
+    <string name="nav_ask">Ask</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_map">Map</string>
+    <string name="nav_games">Games</string>
+    <string name="nav_packs">Store</string>
+    <string name="store_title">Store</string>
+    <string name="games_title">Games</string>
+    <string name="cd_store_more_menu">Store menu and settings</string>
+    <string name="cd_store_search">Search store</string>
+    <string name="cd_games_search">Search games</string>
+</resources>

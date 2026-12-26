@@ -1,0 +1,33 @@
+{
+  "version": 8,
+  "name": "Night Lights",
+  "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+  "sources": {
+    "nasa-black-marble": {
+      "type": "raster",
+      "tiles": [
+        "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/2016-01-01/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png"
+      ],
+      "tileSize": 256,
+      "minzoom": 0,
+      "maxzoom": 8,
+      "attribution": "Night Lights © NASA Earth Observatory / GIBS"
+    }
+  },
+  "layers": [
+    {
+      "id": "night-lights-bg",
+      "type": "background",
+      "paint": {
+        "background-color": "#020617"
+      }
+    },
+    {
+      "id": "night-lights-layer",
+      "type": "raster",
+      "source": "nasa-black-marble",
+      "minzoom": 0,
+      "maxzoom": 20
+    }
+  ]
+}
