@@ -78,6 +78,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Route
@@ -174,7 +175,13 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MapScreen
 import com.example.ui.screens.PacksScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.WidgetsHubScreen
 import com.example.ui.screens.ZimReaderScreen
+import com.example.core.WeatherCacheStore
+import com.example.widgets.CampoLibreWidgetUpdater
+import com.example.widgets.WidgetSnapshot
+import com.example.widgets.WidgetSnapshotStore
+import com.example.widgets.WidgetType
 import com.example.ui.theme.LocalMeasurementUnit
 import com.example.ui.theme.LocalWeatherUnit
 import com.example.ui.theme.NOMADTheme
@@ -201,6 +208,7 @@ class MainActivity : ComponentActivity() {
     private val isInPipModeState = mutableStateOf(false)
     private val pendingMapLinkState = mutableStateOf<ParsedMapLink?>(null)
     private val pendingMapSearchState = mutableStateOf<String?>(null)
+    private val pendingWidgetLaunchState = mutableStateOf<WidgetLaunchRequest?>(null)
     private var pipReceiverRegistered = false
 
     private val pipActionReceiver = object : BroadcastReceiver() {
@@ -254,6 +262,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         registerPipActionReceiver()
         handleIncomingMapIntent(intent)
+        handleIncomingWidgetIntent(intent)
         setContent {
             val darkThemePref by viewModel.darkTheme.collectAsStateWithLifecycle()
             val nightVisionActive by viewModel.nightVisionEnabled.collectAsStateWithLifecycle()
@@ -286,6 +295,8 @@ class MainActivity : ComponentActivity() {
                     onConsumePendingMapLink = { pendingMapLinkState.value = null },
                     pendingMapSearch = pendingMapSearchState.value,
                     onConsumePendingMapSearch = { pendingMapSearchState.value = null },
+                    pendingWidgetLaunch = pendingWidgetLaunchState.value,
+                    onConsumePendingWidgetLaunch = { pendingWidgetLaunchState.value = null },
                     onRequestEnterPip = { enterNavPipIfSupported() },
                     onEnsureUnlockedThen = { action -> runAfterUnlockIfNeeded(action) }
                 )
@@ -297,6 +308,23 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingMapIntent(intent)
+        handleIncomingWidgetIntent(intent)
+    }
+
+    private fun handleIncomingWidgetIntent(intent: Intent?) {
+        val target = intent?.getStringExtra(CampoLibreWidgetUpdater.EXTRA_WIDGET_TARGET) ?: return
+        val openWeather = intent.getBooleanExtra(CampoLibreWidgetUpdater.EXTRA_WIDGET_OPEN_WEATHER, false)
+        val toolId = intent.getStringExtra(CampoLibreWidgetUpdater.EXTRA_WIDGET_TOOL_ID)
+        val openQr = intent.getBooleanExtra(CampoLibreWidgetUpdater.EXTRA_WIDGET_OPEN_QR, false)
+        val nextNonce = System.currentTimeMillis().coerceAtLeast((pendingWidgetLaunchState.value?.nonce ?: 0L) + 1L)
+        pendingWidgetLaunchState.value = WidgetLaunchRequest(
+            targetTab = target,
+            openWeather = openWeather,
+            toolId = toolId,
+            openQr = openQr,
+            nonce = nextNonce
+        )
+        intent.removeExtra(CampoLibreWidgetUpdater.EXTRA_WIDGET_TARGET)
     }
 
     private fun handleIncomingMapIntent(intent: Intent?) {
@@ -491,6 +519,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private data class WidgetLaunchRequest(
+    val targetTab: String,
+    val openWeather: Boolean,
+    val toolId: String?,
+    val openQr: Boolean,
+    val nonce: Long = System.currentTimeMillis()
+)
+
 @Composable
 private fun NomadApp(
     viewModel: NomadViewModel,
@@ -500,6 +536,8 @@ private fun NomadApp(
     onConsumePendingMapLink: () -> Unit = {},
     pendingMapSearch: String? = null,
     onConsumePendingMapSearch: () -> Unit = {},
+    pendingWidgetLaunch: WidgetLaunchRequest? = null,
+    onConsumePendingWidgetLaunch: () -> Unit = {},
     onRequestEnterPip: () -> Unit = {},
     onEnsureUnlockedThen: (() -> Unit) -> Unit = { it() }
 ) {
@@ -610,6 +648,12 @@ private fun NomadApp(
     val hfEmbedModels by viewModel.hfEmbedModels.collectAsStateWithLifecycle()
     val hfEmbedLoading by viewModel.hfEmbedLoading.collectAsStateWithLifecycle()
     val hfEmbedError by viewModel.hfEmbedError.collectAsStateWithLifecycle()
+    val cloudProviderStates by viewModel.cloudProviderStates.collectAsStateWithLifecycle()
+    val activeCloudProvider by viewModel.activeCloudProvider.collectAsStateWithLifecycle()
+    val activeCloudModelId by viewModel.activeCloudModelId.collectAsStateWithLifecycle()
+    val cloudKbSearchEnabled by viewModel.cloudKbSearchEnabled.collectAsStateWithLifecycle()
+    val cloudModelsFetchBusy by viewModel.cloudModelsFetchBusy.collectAsStateWithLifecycle()
+    val cloudModelsFetchError by viewModel.cloudModelsFetchError.collectAsStateWithLifecycle()
     val mapVoiceGuidanceEnabled by viewModel.mapVoiceGuidanceEnabled.collectAsStateWithLifecycle()
     val mapAutoRerouteEnabled by viewModel.mapAutoRerouteEnabled.collectAsStateWithLifecycle()
     val mapPipAutoEnterEnabled by viewModel.mapPipAutoEnterEnabled.collectAsStateWithLifecycle()
@@ -655,6 +699,8 @@ private fun NomadApp(
         }
     }
 
+    var showConnectServerSheet by remember { mutableStateOf(false) }
+
     val toolkitDeps = remember(
         iceProfile,
         safetyTimerTargetMs,
@@ -667,7 +713,9 @@ private fun NomadApp(
         checklistItems,
         fxRatesState,
         isRefreshingFx,
-        worldClockZones
+        worldClockZones,
+        weatherDataSource,
+        weatherCustomSourceUrl
     ) {
         FieldToolkitDeps(
             iceProfile = iceProfile,
@@ -682,6 +730,7 @@ private fun NomadApp(
             fxRatesState = fxRatesState,
             isRefreshingFx = isRefreshingFx,
             worldClockZones = worldClockZones,
+            forecastBaseUrl = weatherDataSource.resolveForecastUrl(weatherCustomSourceUrl),
             onSaveIce = viewModel::saveIceProfile,
             onStartTimer = viewModel::startSafetyTimer,
             onClearTimer = viewModel::clearSafetyTimer,
@@ -700,6 +749,24 @@ private fun NomadApp(
             onResetChecklistGroup = viewModel::resetChecklistGroup,
             onRefreshFx = viewModel::refreshCurrencyRates,
             onUpdateWorldClocks = viewModel::setWorldClockZones,
+            onSavePhotoPin = { name, lat, lon, elevationM, notes, photoUri ->
+                viewModel.savePin(
+                    com.example.data.db.FieldPinEntity(
+                        name = name,
+                        category = "WAYPOINT",
+                        latitude = lat,
+                        longitude = lon,
+                        elevationM = elevationM,
+                        notes = notes,
+                        photoUrisJson = org.json.JSONArray(listOf(photoUri)).toString(),
+                        markerGlyph = "icon:camera"
+                    )
+                )
+            },
+            onConnectPeerFromQr = { url ->
+                showConnectServerSheet = true
+                viewModel.connectToPeerServer(url, "")
+            },
             onNotify = viewModel::notifyMessage
         )
     }
@@ -752,12 +819,187 @@ private fun NomadApp(
     var showGovernorSheet by remember { mutableStateOf(false) }
     var showSettingsScreen by remember { mutableStateOf(false) }
     var showAboutScreen by remember { mutableStateOf(false) }
-    var showConnectServerSheet by remember { mutableStateOf(false) }
+    var showWidgetsScreen by remember { mutableStateOf(false) }
+    var widgetsInitialQr by remember { mutableStateOf(false) }
+    var widgetRefreshNonce by remember { mutableIntStateOf(0) }
+    var widgetSnapshot by remember { mutableStateOf(WidgetSnapshotStore.load(context)) }
     var showFieldToolkit by remember { mutableStateOf(false) }
     var fieldToolkitInitialTool by remember { mutableStateOf<FieldToolId?>(null) }
     var showGamesDialog by remember { mutableStateOf(false) }
     var isPdfFullscreen by remember { mutableStateOf(false) }
+    var isCameraFullscreen by remember { mutableStateOf(false) }
     var isMapChromeHidden by remember { mutableStateOf(false) }
+    var pendingOpenExpandedWeatherNonce by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(pendingWidgetLaunch) {
+        val req = pendingWidgetLaunch ?: return@LaunchedEffect
+        when (req.targetTab) {
+            "ASK" -> {
+                showWidgetsScreen = false
+                viewModel.selectTab(NomadTab.ASK)
+            }
+            "LIBRARY" -> {
+                showWidgetsScreen = false
+                viewModel.selectTab(NomadTab.LIBRARY)
+            }
+            "MAP" -> {
+                showWidgetsScreen = false
+                viewModel.selectTab(NomadTab.MAP)
+                if (req.openWeather) {
+                    pendingOpenExpandedWeatherNonce++
+                }
+            }
+            "TOOLKIT" -> {
+                showWidgetsScreen = false
+                viewModel.selectTab(NomadTab.TOOLKIT)
+                fieldToolkitInitialTool = FieldToolId.entries.firstOrNull { it.name == req.toolId }
+                if (fieldToolkitInitialTool != null) showFieldToolkit = true
+            }
+            "WIDGETS" -> {
+                widgetsInitialQr = req.openQr
+                showWidgetsScreen = true
+            }
+        }
+        onConsumePendingWidgetLaunch()
+    }
+
+    val widgetSyncTick by WidgetSnapshotStore.syncTick.collectAsStateWithLifecycle()
+    val gpsWeatherBucket = gpsLocation?.let { (lat, lon) ->
+        "${kotlin.math.round(lat / 0.01).toLong()}_${kotlin.math.round(lon / 0.01).toLong()}"
+    }
+
+    LaunchedEffect(gpsWeatherBucket, weatherDataSource, weatherCustomSourceUrl) {
+        val (lat, lon) = gpsLocation ?: return@LaunchedEffect
+        val activeUrl = weatherDataSource.resolveForecastUrl(weatherCustomSourceUrl)
+        val existing = WidgetSnapshotStore.loadSpotWeather(context)
+        val isFresh = existing != null &&
+            existing.tempC != null &&
+            existing.forecastBaseUrl.equals(activeUrl, ignoreCase = true) &&
+            com.example.core.GeoMath.haversineKm(lat, lon, existing.latitude, existing.longitude) <= 5.0 &&
+            (System.currentTimeMillis() - existing.fetchedAtMs) < 15 * 60_000L
+        if (!isFresh) {
+            val fetched = runCatching {
+                com.example.core.LocationInfoClient.fetch(
+                    lat = lat,
+                    lon = lon,
+                    isFromGps = true,
+                    sourceTitle = "Current Location",
+                    gpsFix = gpsFix,
+                    forecastBaseUrl = activeUrl
+                )
+            }.getOrNull()
+            if (fetched != null && !fetched.isOfflineFallback && fetched.temperatureC != null) {
+                WidgetSnapshotStore.saveSpotWeather(
+                    context,
+                    com.example.core.SpotWeatherSnapshot(
+                        latitude = lat,
+                        longitude = lon,
+                        forecastBaseUrl = activeUrl,
+                        tempC = fetched.temperatureC,
+                        apparentTempC = fetched.apparentTempC,
+                        weatherCode = fetched.weatherCode,
+                        isDay = fetched.isDay,
+                        humidityPct = fetched.humidityPct,
+                        windSpeedKmh = fetched.windSpeedKmh,
+                        windDirDeg = fetched.windDirDeg?.toDouble(),
+                        cloudPct = fetched.cloudPct,
+                        timezoneId = fetched.timezoneId,
+                        fetchedAtMs = fetched.fetchedAtMs
+                    )
+                )
+            }
+        }
+    }
+
+    // Quantize download progress for home-screen widgets so large downloads never trigger
+    // continuous bitmap redraws and binder IPC on every progress tick.
+    val widgetDownloadActive = activeDownloadId != null && activeDownloadProgress > 0f && activeDownloadProgress < 1f
+    val widgetDownloadPct = if (widgetDownloadActive) {
+        ((activeDownloadProgress * 10f).toInt() * 10).coerceIn(5, 95)
+    } else if (activeDownloadProgress >= 1f) {
+        100
+    } else {
+        0
+    }
+    val widgetDownloadPhase = remember(activeDownloadId, activeDownloadLabel) {
+        if (activeDownloadId == null) ""
+        else activeDownloadLabel.substringBefore(" ·").substringBefore(" (").trim()
+    }
+    val widgetDownloadProgress = widgetDownloadPct / 100f
+
+    LaunchedEffect(
+        weatherUnit,
+        measurementUnit,
+        gpsLocation,
+        trackRecording,
+        navigationTarget,
+        pins.size,
+        tracks.size,
+        governorState.loadedModel,
+        hardware.availRamMb,
+        hardware.totalRamMb,
+        offlineLlmProfile,
+        serverStatus,
+        docs.size,
+        packs.size,
+        widgetDownloadActive,
+        widgetDownloadPhase,
+        widgetDownloadPct,
+        widgetRefreshNonce,
+        widgetSyncTick,
+        weatherDataSource,
+        weatherCustomSourceUrl
+    ) {
+        val snap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val cachedWeather = WeatherCacheStore.load(context)
+            val activeUrl = weatherDataSource.resolveForecastUrl(weatherCustomSourceUrl)
+            val spotWeather = WidgetSnapshotStore.loadSpotWeather(context)
+                ?.takeIf { it.forecastBaseUrl.equals(activeUrl, ignoreCase = true) }
+            val telemetry = com.example.core.DeviceTelemetryCollector.collect(context, hardware)
+            val widgetPrefs = com.example.widgets.WidgetSnapshotStore.loadPreferences(context)
+            val refCoord = gpsLocation ?: cachedWeather?.let { it.centerLat to it.centerLon }
+            val nearbyHazards = if (refCoord != null) {
+                cachedWeather?.hazards.orEmpty().filter { h ->
+                    com.example.core.GeoMath.haversineKm(refCoord.first, refCoord.second, h.latitude, h.longitude) <= 250.0
+                }
+            } else emptyList()
+            val widgetDlLabel = if (widgetDownloadActive && widgetDownloadPhase.isNotBlank()) {
+                widgetDownloadPhase
+            } else {
+                ""
+            }
+            val built = WidgetSnapshotStore.buildSnapshot(
+                weatherPayload = cachedWeather,
+                hazards = nearbyHazards,
+                weatherUnit = weatherUnit,
+                measurementUnit = measurementUnit,
+                gpsLocation = gpsLocation,
+                trackRecording = trackRecording,
+                activeRouteName = navigationTarget?.name,
+                pinsCount = pins.size,
+                tracksCount = tracks.size,
+                governorState = governorState,
+                hardware = hardware,
+                aiProfileLabel = offlineLlmProfile.name.lowercase().replaceFirstChar { it.uppercase() },
+                serverStatus = serverStatus,
+                docs = docs,
+                packs = packs,
+                activeDownloadLabel = widgetDlLabel,
+                activeDownloadProgress = widgetDownloadProgress,
+                timezoneId = spotWeather?.timezoneId ?: cachedWeather?.timezoneId,
+                telemetry = telemetry,
+                pins = pins,
+                preferences = widgetPrefs,
+                hotspotActive = com.example.core.NomadServerService.isHotspotActive,
+                hotspotSsid = com.example.core.NomadServerService.activeHotspotSsid,
+                spotWeather = spotWeather
+            )
+            WidgetSnapshotStore.save(context, built)
+            CampoLibreWidgetUpdater.refreshAll(context)
+            built
+        }
+        widgetSnapshot = snap
+    }
     var librarySearchQuery by remember { mutableStateOf("") }
     var mapSearchQuery by remember { mutableStateOf("") }
     var mapSearchSubmitNonce by remember { mutableIntStateOf(0) }
@@ -770,6 +1012,7 @@ private fun NomadApp(
     var libraryInspectZimNonce by remember { mutableIntStateOf(0) }
     var chatOpenHistoryNonce by remember { mutableIntStateOf(0) }
     var chatOpenModelPickerNonce by remember { mutableIntStateOf(0) }
+    var chatOpenApiConfigNonce by remember { mutableIntStateOf(0) }
     var storeOpenStorageNonce by remember { mutableIntStateOf(0) }
     var storeOpenVaultNonce by remember { mutableIntStateOf(0) }
     var storeOpenWikiNonce by remember { mutableIntStateOf(0) }
@@ -826,6 +1069,11 @@ private fun NomadApp(
                     label = s.newChat,
                     icon = Icons.Rounded.AddComment,
                     onClick = viewModel::startNewChat
+                ),
+                HeaderMenuAction(
+                    label = "AI API Keys & Models",
+                    icon = Icons.Rounded.Key,
+                    onClick = { chatOpenApiConfigNonce++ }
                 ),
                 HeaderMenuAction(
                     label = s.chatHistory,
@@ -892,13 +1140,17 @@ private fun NomadApp(
             if (selectedTab != NomadTab.MAP) {
                 isMapChromeHidden = false
             }
+            if (selectedTab != NomadTab.TOOLKIT) {
+                isCameraFullscreen = false
+            }
         }
         BackHandler(enabled = isMapChromeHidden && selectedTab == NomadTab.MAP && !isInPipMode) {
             isMapChromeHidden = false
         }
         val hideAppChrome = isInPipMode ||
             (isPdfFullscreen && selectedTab == NomadTab.LIBRARY) ||
-            (isMapChromeHidden && selectedTab == NomadTab.MAP)
+            (isMapChromeHidden && selectedTab == NomadTab.MAP) ||
+            (isCameraFullscreen && selectedTab == NomadTab.TOOLKIT)
 
         val keyguardManager = remember(context) {
             context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
@@ -953,6 +1205,11 @@ private fun NomadApp(
                         viewModel.refreshHardware()
                         showSettingsScreen = true
                     },
+                    onOpenWidgets = {
+                        viewModel.refreshHardware()
+                        widgetsInitialQr = false
+                        showWidgetsScreen = true
+                    },
                     onOpenGames = { showGamesDialog = true },
                     trailingBeforeMenu = if (selectedTab == NomadTab.ASK) {
                         {
@@ -967,12 +1224,21 @@ private fun NomadApp(
                             }
                             val semanticActive = semanticSearchEnabled &&
                                 downloadedEmbedModels.any { it.id == selectedEmbeddingPackId }
+                            val activeCloudModelLabel = remember(cloudProviderStates, activeCloudProvider, activeCloudModelId) {
+                                cloudProviderStates
+                                    .firstOrNull { it.provider == activeCloudProvider }
+                                    ?.fetchedModels
+                                    ?.firstOrNull { it.id == activeCloudModelId }
+                                    ?.displayName
+                            }
                             AskModelPickerPill(
                                 askMode = askMode,
                                 loadedModel = governorState.loadedModel,
                                 selectedLocalPack = selectedLocalPack,
                                 aiMaxMode = aiMaxMode,
                                 semanticSearchActive = semanticActive,
+                                cloudModelLabel = activeCloudModelLabel,
+                                cloudKbActive = cloudKbSearchEnabled,
                                 onClick = { chatOpenModelPickerNonce++ }
                             )
                         }
@@ -1132,7 +1398,29 @@ private fun NomadApp(
                             onSelectEmbeddingPack = viewModel::selectEmbeddingPack,
                             embedIndexingState = embedIndexingState,
                             semanticVectorCount = selectedEmbeddingVectorCount,
-                            onReindexSemanticVectors = viewModel::reindexSemanticVectors
+                            onReindexSemanticVectors = viewModel::reindexSemanticVectors,
+                            openApiConfigNonce = chatOpenApiConfigNonce,
+                            cloudProviderStates = cloudProviderStates,
+                            activeCloudProvider = activeCloudProvider,
+                            activeCloudModelId = activeCloudModelId,
+                            cloudKbSearchEnabled = cloudKbSearchEnabled,
+                            cloudDocsCount = docs.size,
+                            cloudChunkCount = chunkCount,
+                            cloudZimPackCount = remember(packs) {
+                                packs.count {
+                                    it.kind.equals("ZIM", ignoreCase = true) && !it.localFilePath.isNullOrBlank()
+                                }
+                            },
+                            cloudModelsFetchBusy = cloudModelsFetchBusy,
+                            cloudModelsFetchError = cloudModelsFetchError,
+                            onReadCloudApiKey = viewModel::getCloudApiKeyForUi,
+                            onSaveCloudApiKey = viewModel::saveCloudApiKey,
+                            onClearCloudApiKey = viewModel::clearCloudApiKey,
+                            onSaveCustomCloudEndpoint = viewModel::saveCustomCloudEndpoint,
+                            onFetchCloudModels = viewModel::fetchCloudModels,
+                            onSelectCloudModel = viewModel::selectCloudModel,
+                            onToggleCloudKbSearch = viewModel::setCloudKbSearchEnabled,
+                            onDismissCloudFetchError = viewModel::dismissCloudModelsFetchError
                         )
                         NomadTab.LIBRARY -> LibraryScreen(
                             docs = docs,
@@ -1257,7 +1545,9 @@ private fun NomadApp(
                             onTriggerWakeTurn = viewModel::triggerWakeScreenForTurn,
                             onRequestEnterPip = onRequestEnterPip,
                             pendingMapLink = pendingMapLink,
-                            onConsumePendingMapLink = onConsumePendingMapLink
+                            onConsumePendingMapLink = onConsumePendingMapLink,
+                            pendingOpenExpandedWeatherNonce = pendingOpenExpandedWeatherNonce,
+                            onConsumePendingOpenExpandedWeather = { pendingOpenExpandedWeatherNonce = 0L }
                         )
                         NomadTab.TOOLKIT -> FieldToolkitPanel(
                             searchQuery = toolkitSearchQuery,
@@ -1265,7 +1555,8 @@ private fun NomadApp(
                             gpsFix = gpsFix,
                             onDropPin = viewModel::dropCoordinatePin,
                             deps = toolkitDeps,
-                            showHeaderChrome = false
+                            showHeaderChrome = false,
+                            onCameraFullscreenChange = { isCameraFullscreen = it }
                         )
                         NomadTab.PACKS -> PacksScreen(
                             packs = packs,
@@ -1374,7 +1665,7 @@ private fun NomadApp(
         }
         }
 
-    if (showSettingsScreen && !showAboutScreen) {
+    if (showSettingsScreen && !showAboutScreen && !showWidgetsScreen) {
         SettingsScreen(
             darkTheme = darkTheme,
             appLanguageFollowSystem = appLanguageFollowSystem,
@@ -1431,6 +1722,11 @@ private fun NomadApp(
                 viewModel.refreshHardware()
                 showGovernorSheet = true
             },
+            onOpenWidgets = {
+                viewModel.refreshHardware()
+                widgetsInitialQr = false
+                showWidgetsScreen = true
+            },
             onOpenAbout = { showAboutScreen = true },
             onBack = { showSettingsScreen = false },
             serverConfig = serverConfig,
@@ -1441,6 +1737,55 @@ private fun NomadApp(
             onExportBackup = viewModel::exportFullBackup,
             onPickRestoreBackup = viewModel::readAndInspectBackup,
             onConfirmRestoreBackup = viewModel::confirmRestoreBackup
+        )
+    }
+
+    if (showWidgetsScreen) {
+        WidgetsHubScreen(
+            snapshot = widgetSnapshot,
+            pins = pins,
+            docs = docs,
+            packs = packs,
+            initialShowQrDialog = widgetsInitialQr,
+            onBack = {
+                showWidgetsScreen = false
+                widgetsInitialQr = false
+            },
+            onOpenWidgetTarget = { type ->
+                showWidgetsScreen = false
+                when (type) {
+                    WidgetType.WEATHER_ALERTS -> {
+                        viewModel.selectTab(NomadTab.MAP)
+                        pendingOpenExpandedWeatherNonce++
+                    }
+                    WidgetType.NAVIGATION_MAP -> viewModel.selectTab(NomadTab.MAP)
+                    WidgetType.AI_RAM_STATUS -> viewModel.selectTab(NomadTab.ASK)
+                    WidgetType.LIBRARY_DOWNLOADS -> {
+                        if (activeDownloadProgress > 0f && activeDownloadProgress < 1f) {
+                            viewModel.selectTab(NomadTab.PACKS)
+                        } else {
+                            viewModel.selectTab(NomadTab.LIBRARY)
+                        }
+                    }
+                    WidgetType.FIELD_TOOLS_SOS -> viewModel.selectTab(NomadTab.TOOLKIT)
+                    WidgetType.LAN_SERVER_QR -> Unit
+                }
+            },
+            onToggleServer = {
+                viewModel.toggleFieldServer()
+                widgetRefreshNonce++
+            },
+            onOpenFieldTool = { toolId ->
+                showWidgetsScreen = false
+                viewModel.selectTab(NomadTab.TOOLKIT)
+                fieldToolkitInitialTool = toolId
+                if (toolId != null) showFieldToolkit = true
+            },
+            onRefreshSnapshot = {
+                viewModel.refreshHardware()
+                widgetRefreshNonce++
+            },
+            onNotify = viewModel::notifyMessage
         )
     }
 

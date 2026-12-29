@@ -136,6 +136,7 @@ internal fun MapDialogsAndSheets(
     customOrigin: CustomRouteOrigin?,
     tempSearchPin: TempSearchPin?,
     showWeatherSheet: Boolean,
+    weatherSheetInitialExpanded: Boolean = false,
     showFiresWindow: Boolean,
     showTropicalWindow: Boolean,
     extendedWeatherReport: ExtendedWeatherReport?,
@@ -754,6 +755,7 @@ internal fun MapDialogsAndSheets(
             sourceTitle = weatherTargetTitle,
             isLoading = isLoadingExtendedWeather,
             hourOffset = weatherHourOffset,
+            initialExpanded = weatherSheetInitialExpanded,
             onRefresh = onRefreshExtendedWeather,
             onCopyCoords = { coords -> onNotify("Copied $coords") },
             onDismiss = onDismissWeatherSheet

@@ -143,7 +143,7 @@ class NomadFieldServer(
 
     @Synchronized
     fun start(config: NomadServerConfig): Result<NomadServerStatus> = runCatching {
-        stop()
+        stopInternal(stopService = false)
         activeConfig = config
         validTokens.clear()
         val ip = detectLocalIpv4().orEmpty()
@@ -183,6 +183,10 @@ class NomadFieldServer(
 
     @Synchronized
     fun stop() {
+        stopInternal(stopService = true)
+    }
+
+    private fun stopInternal(stopService: Boolean) {
         unregisterNsd()
         runCatching { serverSocket?.close() }
         serverSocket = null
@@ -190,7 +194,9 @@ class NomadFieldServer(
         acceptJob = null
         validTokens.clear()
         closeAllZimReaders()
-        NomadServerService.stop(context)
+        if (stopService) {
+            NomadServerService.stop(context)
+        }
         _status.value = _status.value.copy(isRunning = false, errorMessage = null)
     }
 

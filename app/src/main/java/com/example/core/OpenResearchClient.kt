@@ -559,47 +559,62 @@ object OpenResearchClient {
                 val finalUrl = resp.request.url
 
                 var done = 0L
-                val buf = ByteArray(16 * 1024)
+                val buf = ByteArray(128 * 1024)
                 val headBuf = ByteArray(64 * 1024)
                 var headLen = 0
                 var isHtml = contentType.contains("text/html") || contentType.contains("application/xhtml")
+                var lastEmitMs = 0L
+                val prevPriority = runCatching { android.os.Process.getThreadPriority(android.os.Process.myTid()) }.getOrNull()
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
 
-                FileOutputStream(staging).use { out ->
-                    body.byteStream().use { input ->
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read <= 0) break
-                            done += read
-                            if (done > maxBytes) {
-                                return@use FetchOutcome.Failed("exceeds limit")
-                            }
-                            if (headLen < headBuf.size) {
-                                val take = (headBuf.size - headLen).coerceAtMost(read)
-                                System.arraycopy(buf, 0, headBuf, headLen, take)
-                                headLen += take
-                                if (headLen >= 16 && !isHtml) {
-                                    val prefix = String(headBuf, 0, minOf(headLen, 64), Charsets.US_ASCII).trimStart()
-                                    if (prefix.startsWith("<!DOCTYPE", ignoreCase = true) ||
-                                        prefix.startsWith("<html", ignoreCase = true)
-                                    ) {
-                                        isHtml = true
+                try {
+                    java.io.BufferedOutputStream(FileOutputStream(staging), 128 * 1024).use { out ->
+                        body.byteStream().use { input ->
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                done += read
+                                if (done > maxBytes) {
+                                    return@use FetchOutcome.Failed("exceeds limit")
+                                }
+                                if (headLen < headBuf.size) {
+                                    val take = (headBuf.size - headLen).coerceAtMost(read)
+                                    System.arraycopy(buf, 0, headBuf, headLen, take)
+                                    headLen += take
+                                    if (headLen >= 16 && !isHtml) {
+                                        val prefix = String(headBuf, 0, minOf(headLen, 64), Charsets.US_ASCII).trimStart()
+                                        if (prefix.startsWith("<!DOCTYPE", ignoreCase = true) ||
+                                            prefix.startsWith("<html", ignoreCase = true)
+                                        ) {
+                                            isHtml = true
+                                        }
                                     }
                                 }
-                            }
-                            if (!isHtml) {
-                                out.write(buf, 0, read)
-                                val frac = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                                val doneMb = "%.1f MB".format(done / (1024f * 1024f))
-                                val label = if (total > 0L) {
-                                    "$doneMb / ${"%.1f MB".format(total / (1024f * 1024f))}"
-                                } else {
-                                    doneMb
+                                if (!isHtml) {
+                                    out.write(buf, 0, read)
+                                    val nowMs = System.nanoTime() / 1_000_000L
+                                    val isDone = total > 0L && done >= total
+                                    if (isDone || nowMs - lastEmitMs >= 450L) {
+                                        lastEmitMs = nowMs
+                                        val frac = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                                        val doneMb = "%.1f MB".format(done / (1024f * 1024f))
+                                        val label = if (total > 0L) {
+                                            "$doneMb / ${"%.1f MB".format(total / (1024f * 1024f))}"
+                                        } else {
+                                            doneMb
+                                        }
+                                        onProgress(frac, label)
+                                    }
+                                } else if (headLen >= headBuf.size) {
+                                    break
                                 }
-                                onProgress(frac, label)
-                            } else if (headLen >= headBuf.size) {
-                                break
                             }
+                            out.flush()
                         }
+                    }
+                } finally {
+                    if (prevPriority != null) {
+                        runCatching { android.os.Process.setThreadPriority(prevPriority) }
                     }
                 }
 

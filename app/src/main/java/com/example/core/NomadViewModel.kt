@@ -204,6 +204,25 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
     private val _onlineAiState = MutableStateFlow<OnlineAiUiState>(OnlineAiUiState.Idle)
     val onlineAiState: StateFlow<OnlineAiUiState> = _onlineAiState.asStateFlow()
 
+    private val cloudAiStore = CloudAiConfigStore(application)
+    private val _cloudProviderStates = MutableStateFlow(cloudAiStore.snapshotAllProviders())
+    val cloudProviderStates: StateFlow<List<CloudProviderState>> = _cloudProviderStates.asStateFlow()
+
+    private val _activeCloudProvider = MutableStateFlow(cloudAiStore.getActiveProvider())
+    val activeCloudProvider: StateFlow<CloudAiProvider> = _activeCloudProvider.asStateFlow()
+
+    private val _activeCloudModelId = MutableStateFlow(cloudAiStore.getActiveModelId())
+    val activeCloudModelId: StateFlow<String?> = _activeCloudModelId.asStateFlow()
+
+    private val _cloudKbSearchEnabled = MutableStateFlow(cloudAiStore.isKbSearchEnabled())
+    val cloudKbSearchEnabled: StateFlow<Boolean> = _cloudKbSearchEnabled.asStateFlow()
+
+    private val _cloudModelsFetchBusy = MutableStateFlow(false)
+    val cloudModelsFetchBusy: StateFlow<Boolean> = _cloudModelsFetchBusy.asStateFlow()
+
+    private val _cloudModelsFetchError = MutableStateFlow<String?>(null)
+    val cloudModelsFetchError: StateFlow<String?> = _cloudModelsFetchError.asStateFlow()
+
     private var onlineAiJob: Job? = null
 
     // Live Hugging Face GGUF model catalog
@@ -334,27 +353,7 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
     private val _serverConfig = MutableStateFlow(NomadServerConfig())
     val serverConfig: StateFlow<NomadServerConfig> = _serverConfig.asStateFlow()
 
-    private val fieldServer = NomadFieldServer(
-        context = application,
-        dataBridge = object : NomadServerDataBridge {
-            override suspend fun getDocs(): List<KnowledgeDocEntity> = repository.getDocsSnapshot()
-            override suspend fun getChunksForDoc(docId: Long): List<DocumentChunkEntity> =
-                repository.getChunksForDocSnapshot(docId)
-            override suspend fun getZimPacks(): List<PackEntryEntity> = repository.getZimPacksSnapshot()
-            override suspend fun getKolibriPacks(): List<PackEntryEntity> = repository.getKolibriPacksSnapshot()
-            override fun preferLightTheme(): Boolean = !darkTheme.value
-            override suspend fun onFileUploaded(tempFile: java.io.File, originalName: String): Result<String> {
-                val res = repository.importSharedLocalFile(tempFile, originalName, "Uploaded")
-                res.onSuccess { (name, _) ->
-                    viewModelScope.launch {
-                        _messages.emit("Received shared item: $name")
-                        NomadNotifications.postAlert(application, 6, "Received over Wi-Fi", "$name added to Library.")
-                    }
-                }
-                return res.map { it.first }
-            }
-        }
-    )
+    private val fieldServer: NomadFieldServer = SharedFieldServerHost.getOrCreate(application)
     val serverStatus: StateFlow<NomadServerStatus> = fieldServer.status
     val discoveredPeers: StateFlow<List<DiscoveredNomadPeer>> = NomadLanClient.discoveredPeers
 
@@ -573,7 +572,15 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
         NomadServiceBridge.onStopNavigation = { stopNavigation() }
         NomadServiceBridge.onToggleNavVoice = { toggleMapVoiceGuidance() }
         NomadServiceBridge.onCancelDownload = { cancelActiveDownload() }
+        SharedFieldServerHost.onPreferLightTheme = { !darkTheme.value }
+        SharedFieldServerHost.onFileUploadedCallback = { name ->
+            viewModelScope.launch {
+                _messages.emit("Received shared item: $name")
+                NomadNotifications.postAlert(application, 6, "Received over Wi-Fi", "$name added to Library.")
+            }
+        }
         NomadServiceBridge.onStopServer = { stopFieldServer() }
+        NomadServiceBridge.onToggleServer = { toggleFieldServer() }
         viewModelScope.launch {
             val followSys = prefs.appLanguageFollowSystem.first()
             val explicitGuideLang = prefs.rawGuideLanguageCode.first()
@@ -1025,6 +1032,139 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
         _onlineAiState.value = OnlineAiUiState.Idle
     }
 
+    private fun refreshCloudAiStates() {
+        _cloudProviderStates.value = cloudAiStore.snapshotAllProviders()
+        _activeCloudProvider.value = cloudAiStore.getActiveProvider()
+        _activeCloudModelId.value = cloudAiStore.getActiveModelId()
+        _cloudKbSearchEnabled.value = cloudAiStore.isKbSearchEnabled()
+    }
+
+    fun dismissCloudModelsFetchError() {
+        _cloudModelsFetchError.value = null
+    }
+
+    fun saveCloudApiKey(provider: CloudAiProvider, rawKey: String, notify: Boolean = true) {
+        val clean = rawKey.trim()
+        if (clean.isEmpty()) {
+            clearCloudApiKey(provider)
+            return
+        }
+        cloudAiStore.saveApiKey(provider, clean)
+        _cloudModelsFetchError.value = null
+        refreshCloudAiStates()
+        if (notify) {
+            viewModelScope.launch {
+                _messages.emit("Saved ${provider.displayName} API key securely on device")
+            }
+        }
+    }
+
+    fun clearCloudApiKey(provider: CloudAiProvider) {
+        cloudAiStore.clearApiKey(provider)
+        cloudAiStore.clearFetchedModels(provider)
+        if (_activeCloudProvider.value == provider) {
+            cloudAiStore.setActiveSelection(provider, null)
+            if (_askMode.value == AskEngineMode.CLOUD_API) {
+                selectAskMode(AskEngineMode.LOCAL_BM25)
+            }
+        }
+        _cloudModelsFetchError.value = null
+        refreshCloudAiStates()
+        viewModelScope.launch {
+            _messages.emit("Removed ${provider.displayName} API key and cached models")
+        }
+    }
+
+    fun saveCustomCloudEndpoint(baseUrl: String, displayLabel: String) {
+        when (val validation = CloudUrlValidator.validateAndNormalizeBaseUrl(baseUrl)) {
+            is CloudUrlValidation.Invalid -> {
+                _cloudModelsFetchError.value = validation.reason
+                return
+            }
+            is CloudUrlValidation.Valid -> {
+                cloudAiStore.saveCustomEndpoint(validation.normalizedBaseUrl, displayLabel)
+                _cloudModelsFetchError.value = null
+                refreshCloudAiStates()
+                viewModelScope.launch {
+                    _messages.emit("Saved custom endpoint")
+                }
+            }
+        }
+    }
+
+    fun fetchCloudModels(
+        provider: CloudAiProvider,
+        apiKeyOverride: String? = null,
+        customBaseUrlOverride: String? = null,
+        customLabelOverride: String? = null
+    ) {
+        if (_cloudModelsFetchBusy.value) return
+        viewModelScope.launch {
+            _cloudModelsFetchBusy.value = true
+            _cloudModelsFetchError.value = null
+            try {
+                if (provider.supportsCustomBaseUrl && customBaseUrlOverride != null) {
+                    val v = CloudUrlValidator.validateAndNormalizeBaseUrl(customBaseUrlOverride)
+                    if (v is CloudUrlValidation.Invalid) {
+                        _cloudModelsFetchError.value = v.reason
+                        return@launch
+                    }
+                    val normalized = (v as CloudUrlValidation.Valid).normalizedBaseUrl
+                    cloudAiStore.saveCustomEndpoint(normalized, customLabelOverride.orEmpty())
+                }
+                val keyToUse = apiKeyOverride?.trim()?.takeIf { it.isNotEmpty() }
+                    ?.also { cloudAiStore.saveApiKey(provider, it) }
+                    ?: cloudAiStore.getApiKey(provider)
+                val baseToUse = if (provider.supportsCustomBaseUrl) {
+                    cloudAiStore.snapshotProviderState(provider).customBaseUrl
+                } else ""
+
+                val result = CloudAiClient.fetchModels(
+                    provider = provider,
+                    apiKey = keyToUse,
+                    customBaseUrl = baseToUse
+                )
+                result.onSuccess { models ->
+                    cloudAiStore.saveFetchedModels(provider, models)
+                    val prevSelected = cloudAiStore.snapshotProviderState(provider).selectedModelId
+                    if (prevSelected == null || models.none { it.id == prevSelected }) {
+                        // Keep active selection cleared if previous model disappeared; let user pick
+                        if (_activeCloudProvider.value == provider && _activeCloudModelId.value != null && models.none { it.id == _activeCloudModelId.value }) {
+                            cloudAiStore.setActiveSelection(provider, null)
+                        }
+                    }
+                    refreshCloudAiStates()
+                    _messages.emit("Fetched ${models.size} models from ${provider.shortName}")
+                }.onFailure { err ->
+                    _cloudModelsFetchError.value = err.message ?: "Failed to fetch models from server."
+                    refreshCloudAiStates()
+                }
+            } finally {
+                _cloudModelsFetchBusy.value = false
+            }
+        }
+    }
+
+    fun selectCloudModel(provider: CloudAiProvider, model: CloudModelInfo) {
+        cloudAiStore.setActiveSelection(provider, model.id)
+        _askMode.value = AskEngineMode.CLOUD_API
+        _localModelLoadError.value = null
+        _onlineAiState.value = OnlineAiUiState.Idle
+        refreshCloudAiStates()
+        viewModelScope.launch {
+            prefs.setLastAskMode(AskEngineMode.CLOUD_API.name)
+            _messages.emit("Active AI: ${provider.shortName} · ${model.displayName}")
+        }
+    }
+
+    fun setCloudKbSearchEnabled(enabled: Boolean) {
+        cloudAiStore.setKbSearchEnabled(enabled)
+        _cloudKbSearchEnabled.value = enabled
+    }
+
+    fun getCloudApiKeyForUi(provider: CloudAiProvider): String =
+        cloudAiStore.getApiKey(provider)
+
     private val stopWords = setOf(
         "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
         "what", "when", "where", "which", "who", "how", "why", "can", "could",
@@ -1399,6 +1539,10 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
         val query = rawQuery.trim()
         if (query.isEmpty()) return
         val mode = _askMode.value
+        if (mode == AskEngineMode.CLOUD_API) {
+            submitCloudApiAsk(query)
+            return
+        }
         if (mode == AskEngineMode.LOCAL_GGUF) {
             submitLocalGgufAsk(query)
             return
@@ -1716,6 +1860,211 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
                 _onlineAiState.value = OnlineAiUiState.Error(
                     cleanQuery,
                     "Offline model error: ${e.localizedMessage ?: "failed to generate reply"}"
+                )
+            }
+        }
+    }
+
+    private fun submitCloudApiAsk(cleanQuery: String) {
+        val provider = _activeCloudProvider.value
+        val providerState = cloudAiStore.snapshotProviderState(provider)
+        val modelId = _activeCloudModelId.value
+            ?.takeIf { id -> providerState.fetchedModels.any { it.id == id } }
+            ?: providerState.selectedModelId
+        val apiKey = cloudAiStore.getApiKey(provider)
+        if (provider.requiresApiKey && apiKey.isBlank()) {
+            _onlineAiState.value = OnlineAiUiState.Error(
+                cleanQuery,
+                "No API key configured for ${provider.displayName}. Open AI API Keys to add your key and fetch models."
+            )
+            return
+        }
+        if (modelId.isNullOrBlank()) {
+            _onlineAiState.value = OnlineAiUiState.Error(
+                cleanQuery,
+                "No model selected for ${provider.displayName}. Fetch available models from the server and select one."
+            )
+            return
+        }
+        val activeModelInfo = providerState.fetchedModels.firstOrNull { it.id == modelId }
+        val modelLabel = "${providerState.effectiveShortLabel} · ${activeModelInfo?.displayName ?: modelId}"
+        val allowKbSearch = _cloudKbSearchEnabled.value
+
+        onlineAiJob?.cancel()
+        onlineAiJob = viewModelScope.launch {
+            _askQueryDraft.value = ""
+            _onlineAiState.value = OnlineAiUiState.Loading(modelLabel, cleanQuery)
+            try {
+                governor.acquire(EngineSlot.ONLINE_AI, modelLabel)
+                val collectedCitations = LinkedHashMap<String, CitationRef>()
+                val collectedImages = LinkedHashMap<String, LocalImageRef>()
+                var totalChunksScanned = 0
+                var usedDenseVectors = false
+
+                suspend fun runSemanticKbSearch(searchQuery: String, topK: Int): String {
+                    val activeEmbedPack = if (semanticSearchEnabled.value) {
+                        val embedId = selectedEmbeddingPackId.value
+                        packs.value.filter { ModelRoleClassifier.isEmbeddingGgufPack(it) }
+                            .let { list -> list.firstOrNull { it.id == embedId } ?: list.firstOrNull() }
+                    } else null
+
+                    val hits: List<ScoredChunk>
+                    val modeLabel: String
+                    if (activeEmbedPack != null) {
+                        val sem = repository.searchSemanticLibrary(
+                            query = searchQuery,
+                            embeddingPack = activeEmbedPack,
+                            threads = 2,
+                            topK = topK
+                        )
+                        hits = sem.hits
+                        totalChunksScanned = maxOf(totalChunksScanned, sem.chunksScanned)
+                        if (sem.usedDenseVectors) {
+                            usedDenseVectors = true
+                            modeLabel = "dense_neural_plus_bm25_rrf"
+                        } else {
+                            modeLabel = "local_semantic_plus_bm25_rrf"
+                        }
+                    } else {
+                        val bm25 = repository.searchLocalCorpus(searchQuery, topK = topK)
+                        hits = bm25.first
+                        totalChunksScanned = maxOf(totalChunksScanned, bm25.third)
+                        modeLabel = "local_semantic_plus_bm25_rrf"
+                    }
+
+                    val resultsArray = JSONArray()
+                    for (hit in hits) {
+                        val citeKey = "${hit.chunk.documentId}:${hit.chunk.chunkIndex}"
+                        val cleanExcerpt = hit.chunk.content
+                            .replace(Regex("^#+\\s*", RegexOption.MULTILINE), "")
+                            .replace(Regex("""\[figure:[^\]]*\|([^\]]*)\]"""), "[Diagram: $1]")
+                            .replace(Regex("""\[figure:[^\]]*\]"""), "")
+                            .trim()
+                        val cite = collectedCitations.getOrPut(citeKey) {
+                            CitationRef(
+                                index = collectedCitations.size + 1,
+                                docId = hit.chunk.documentId,
+                                docTitle = hit.docTitle,
+                                heading = hit.chunk.heading,
+                                excerpt = cleanExcerpt,
+                                score = hit.score
+                            )
+                        }
+                        resultsArray.put(
+                            org.json.JSONObject()
+                                .put("citation", "[${cite.index}]")
+                                .put("source_type", "library_document")
+                                .put("doc_title", cite.docTitle)
+                                .put("heading", cite.heading)
+                                .put("score", "%.2f".format(Locale.US, hit.score))
+                                .put("excerpt", cite.excerpt.take(650))
+                        )
+                    }
+
+                    val zimHit = searchDownloadedZimKnowledge(
+                        query = searchQuery,
+                        maxSnippets = 3,
+                        maxCharsPerSnippet = 480,
+                        maxImages = 3
+                    )
+                    totalChunksScanned += zimHit.images.size
+                    for (ref in zimHit.images) {
+                        val imgKey = "${ref.zimFilePath}:${ref.url}"
+                        collectedImages.putIfAbsent(imgKey, ref)
+                    }
+                    for ((title, snippet) in zimHit.snippets) {
+                        resultsArray.put(
+                            org.json.JSONObject()
+                                .put("source_type", "zim_archive")
+                                .put("article_title", title)
+                                .put("excerpt", snippet.take(520))
+                        )
+                    }
+
+                    return org.json.JSONObject()
+                        .put("query", searchQuery)
+                        .put("search_mode", modeLabel)
+                        .put("match_count", resultsArray.length())
+                        .put("results", resultsArray)
+                        .toString()
+                }
+
+                // Pre-run semantic search so even models without function-calling support get grounded local context
+                val initialKbContext = if (allowKbSearch) {
+                    runSemanticKbSearch(cleanQuery, topK = 5)
+                } else ""
+
+                val systemPrompt = buildString {
+                    append("You are a helpful, accurate assistant inside Campo Libre.")
+                    if (allowKbSearch) {
+                        append(" You have access to the user's local offline knowledge base via the `search_local_knowledge` tool (hybrid semantic + BM25 search over local documents, field guides, notes, and OpenZIM archives).")
+                        append(" When local facts, guides, or citations help answer the question, cite sources using [1], [2], etc. matching the provided citation numbers. If the question needs deeper or multi-topic lookup, call `search_local_knowledge` with refined queries. Never fabricate citations.")
+                    }
+                    append(" Current local date/time: ${currentDateContext()}")
+                    if (allowKbSearch && (collectedCitations.isNotEmpty() || collectedImages.isNotEmpty())) {
+                        append("\n\nInitial local semantic search results for the user's question:\n")
+                        append(initialKbContext)
+                    }
+                }.trim()
+
+                val recentHistory = askHistory.value.take(6).reversed().flatMap { turn ->
+                    listOf(
+                        CloudChatMessage(role = "user", content = turn.query.take(1000)),
+                        CloudChatMessage(role = "assistant", content = turn.responseSummary.take(1800))
+                    )
+                }
+                val conversation = recentHistory + CloudChatMessage(role = "user", content = cleanQuery)
+
+                val outcome = CloudAiClient.completeChat(
+                    provider = provider,
+                    apiKey = apiKey,
+                    modelId = modelId,
+                    systemPrompt = systemPrompt,
+                    conversation = conversation,
+                    customBaseUrl = providerState.customBaseUrl,
+                    enableKnowledgeSearchTool = allowKbSearch,
+                    onExecuteLocalSearch = if (allowKbSearch) { q, topK ->
+                        runSemanticKbSearch(q, topK)
+                    } else null
+                ).getOrThrow()
+
+                streamTextGradually(cleanQuery, outcome.text, modelLabel)
+
+                val finalCitations = collectedCitations.values.toList()
+                val finalImages = collectedImages.values.toList().take(6)
+                val kbBadge = when {
+                    !allowKbSearch -> ""
+                    usedDenseVectors && outcome.toolCallsExecuted > 0 ->
+                        " · Dense RAG (${outcome.toolCallsExecuted} search${if (outcome.toolCallsExecuted == 1) "" else "es"})"
+                    usedDenseVectors -> " · Dense RAG"
+                    outcome.toolCallsExecuted > 0 ->
+                        " · Semantic KB (${outcome.toolCallsExecuted} search${if (outcome.toolCallsExecuted == 1) "" else "es"})"
+                    finalCitations.isNotEmpty() || finalImages.isNotEmpty() -> " · Semantic KB"
+                    else -> ""
+                }
+                val newSessionId = repository.recordAsk(
+                    query = cleanQuery,
+                    summary = outcome.text,
+                    citations = finalCitations,
+                    retrievalMs = outcome.elapsedMs,
+                    chunksScanned = totalChunksScanned,
+                    engineUsed = "$modelLabel$kbBadge",
+                    sessionId = _activeSessionId.value,
+                    localImages = finalImages
+                )
+                _activeSessionId.value = newSessionId
+                _onlineAiState.value = OnlineAiUiState.Idle
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val safeMsg = CloudAiClient.sanitizeError(
+                    e.localizedMessage ?: "Cloud AI request failed.",
+                    apiKey
+                )
+                Log.e("NomadViewModel", "Cloud AI request failed: $safeMsg")
+                _onlineAiState.value = OnlineAiUiState.Error(
+                    cleanQuery,
+                    safeMsg
                 )
             }
         }
@@ -2274,7 +2623,7 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
             val app = getApplication<Application>()
             val displayTitle = "Downloading ${modelFile.fileName.substringAfterLast('/')}"
             lastDownloadNotifMs = 0L
-            NomadDownloadService.startOrUpdate(app, displayTitle, "Connecting to huggingface.co…", -1)
+            NomadDownloadService.startOrUpdate(app, displayTitle, "Connecting to huggingface.co…", -1, force = true)
             val result = PackDownloader.downloadGguf(app, modelFile, chosenVolumeId) { p ->
                 _activeDownloadProgress.value = p.fraction
                 val doneMb = "%.1f".format(p.downloadedBytes / (1024f * 1024f))
@@ -2282,8 +2631,9 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
                 val prefix = if (p.statusNote.isNotBlank()) "${p.statusNote} · " else ""
                 val label = "$prefix$doneMb / $totalMb MB"
                 _activeDownloadLabel.value = label
-                val now = System.currentTimeMillis()
-                if (now - lastDownloadNotifMs >= 500L || p.fraction >= 1f) {
+                val now = System.nanoTime() / 1_000_000L
+                val isTerminal = p.fraction >= 1f || p.statusNote.startsWith("Verifying") || p.statusNote.startsWith("Inspecting")
+                if (isTerminal || now - lastDownloadNotifMs >= NomadDownloadService.MIN_NOTIFY_INTERVAL_MS) {
                     lastDownloadNotifMs = now
                     NomadDownloadService.startOrUpdate(
                         app,
@@ -2413,7 +2763,7 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
             val app = getApplication<Application>()
             val displayTitle = "Downloading ${entry.title}"
             lastDownloadNotifMs = 0L
-            NomadDownloadService.startOrUpdate(app, displayTitle, "Connecting to download.kiwix.org…", -1)
+            NomadDownloadService.startOrUpdate(app, displayTitle, "Connecting to download.kiwix.org…", -1, force = true)
             val result = PackDownloader.downloadZim(app, entry, chosenVolumeId) { p ->
                 _activeDownloadProgress.value = p.fraction
                 val doneMb = "%.1f".format(p.downloadedBytes / (1024f * 1024f))
@@ -2421,8 +2771,9 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
                 val prefix = if (p.statusNote.isNotBlank()) "${p.statusNote} · " else ""
                 val label = "$prefix$doneMb / $totalMb MB"
                 _activeDownloadLabel.value = label
-                val now = System.currentTimeMillis()
-                if (now - lastDownloadNotifMs >= 500L || p.fraction >= 1f) {
+                val now = System.nanoTime() / 1_000_000L
+                val isTerminal = p.fraction >= 1f || p.statusNote.startsWith("Verifying") || p.statusNote.startsWith("Inspecting")
+                if (isTerminal || now - lastDownloadNotifMs >= NomadDownloadService.MIN_NOTIFY_INTERVAL_MS) {
                     lastDownloadNotifMs = now
                     NomadDownloadService.startOrUpdate(
                         app,
@@ -2520,7 +2871,7 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
             val app = getApplication<Application>()
             val displayTitle = "Downloading ${channel.name}"
             lastDownloadNotifMs = 0L
-            NomadDownloadService.startOrUpdate(app, displayTitle, "Downloading channel index…", -1)
+            NomadDownloadService.startOrUpdate(app, displayTitle, "Downloading channel index…", -1, force = true)
             val result = PackDownloader.downloadKolibriDatabase(app, channel, chosenVolumeId) { p ->
                 _activeDownloadProgress.value = p.fraction
                 val doneMb = "%.1f".format(p.downloadedBytes / (1024f * 1024f))
@@ -2532,8 +2883,9 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
                     "${prefix}${doneMb} MB index"
                 }
                 _activeDownloadLabel.value = label
-                val now = System.currentTimeMillis()
-                if (now - lastDownloadNotifMs >= 500L || p.fraction >= 1f) {
+                val now = System.nanoTime() / 1_000_000L
+                val isTerminal = p.fraction >= 1f || p.statusNote.startsWith("Verifying")
+                if (isTerminal || now - lastDownloadNotifMs >= NomadDownloadService.MIN_NOTIFY_INTERVAL_MS) {
                     lastDownloadNotifMs = now
                     val pct = if (p.totalBytes > 0) (p.fraction * 100f).toInt().coerceIn(0, 100) else -1
                     NomadDownloadService.startOrUpdate(app, displayTitle, label, pct)
@@ -2725,7 +3077,7 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
             _researchDownloadProgress.value = 0f
             _researchDownloadLabel.value = "Connecting to ${item.source.label}…"
             lastDownloadNotifMs = 0L
-            NomadDownloadService.startOrUpdate(app, "Saving ${item.title}", "Downloading PDF…", -1)
+            NomadDownloadService.startOrUpdate(app, "Saving ${item.title}", "Downloading PDF…", -1, force = true)
             val dl = OpenResearchClient.downloadPdfToFile(
                 context = app,
                 url = pdfUrl,
@@ -2735,8 +3087,8 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
             ) { frac, label ->
                 _researchDownloadProgress.value = frac
                 _researchDownloadLabel.value = label
-                val now = System.currentTimeMillis()
-                if (now - lastDownloadNotifMs >= 500L || frac >= 1f) {
+                val now = System.nanoTime() / 1_000_000L
+                if (now - lastDownloadNotifMs >= NomadDownloadService.MIN_NOTIFY_INTERVAL_MS || frac >= 1f) {
                     lastDownloadNotifMs = now
                     NomadDownloadService.startOrUpdate(
                         app,
@@ -3375,12 +3727,13 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
         NomadServiceBridge.onToggleNavVoice = null
         NomadServiceBridge.onCancelDownload = null
         NomadServiceBridge.onStopServer = null
-        fieldServer.stop()
+        NomadServiceBridge.onToggleServer = null
+        SharedFieldServerHost.onPreferLightTheme = null
+        SharedFieldServerHost.onFileUploadedCallback = null
         NomadLanClient.stopDiscovery()
         MaxModeController.deactivate(getApplication())
         NomadLocationService.stop(getApplication())
         NomadDownloadService.stop(getApplication())
-        NomadServerService.stop(getApplication())
         trackingTimerJob?.cancel()
         locationTracker.stopUpdates()
         locationTracker.stopGnssStatusUpdates()
@@ -3547,14 +3900,17 @@ class NomadViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         fieldServer.start(cfg).onSuccess { st ->
+            SharedFieldServerHost.syncWidgetSnapshot(getApplication(), st)
             viewModelScope.launch { _messages.emit("Field Server live at ${st.url}") }
         }.onFailure { err ->
+            SharedFieldServerHost.syncWidgetSnapshot(getApplication(), fieldServer.status.value)
             viewModelScope.launch { _messages.emit("Server start failed: ${err.message}") }
         }
     }
 
     fun stopFieldServer() {
         fieldServer.stop()
+        SharedFieldServerHost.syncWidgetSnapshot(getApplication(), fieldServer.status.value)
         viewModelScope.launch { _messages.emit("Campo Libre Server stopped") }
     }
 

@@ -165,6 +165,8 @@ fun MapScreen(
     onRequestEnterPip: () -> Unit = {},
     pendingMapLink: com.example.core.ParsedMapLink? = null,
     onConsumePendingMapLink: () -> Unit = {},
+    pendingOpenExpandedWeatherNonce: Long = 0L,
+    onConsumePendingOpenExpandedWeather: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     @Suppress("UNUSED_EXPRESSION") darkTheme
@@ -209,6 +211,14 @@ fun MapScreen(
         if (navigationTarget != null) {
             keyboardController?.hide()
             focusManager.clearFocus(force = true)
+        }
+    }
+
+    LaunchedEffect(pendingOpenExpandedWeatherNonce) {
+        if (pendingOpenExpandedWeatherNonce > 0L) {
+            state.weatherSheetInitialExpanded = true
+            state.showWeatherSheet = true
+            onConsumePendingOpenExpandedWeather()
         }
     }
 
@@ -799,7 +809,10 @@ fun MapScreen(
                             onNotify = onNotify
                         )
                     },
-                    onOpenWeatherSheet = { state.showWeatherSheet = true },
+                    onOpenWeatherSheet = {
+                        state.weatherSheetInitialExpanded = false
+                        state.showWeatherSheet = true
+                    },
                     onCancelPickStart = { state.isPickingStartOnMap = false },
                     onToggleRecordNavOnStart = { onSetAutoRecordNavTrack(!autoRecordNavTrack) },
                     onSelectRouteProfile = { state.routeProfile = it },
@@ -988,7 +1001,10 @@ fun MapScreen(
                         state.weatherHourOffset = it
                     },
                     onTogglePlayWeatherLoop = { state.isPlayingWeatherLoop = !state.isPlayingWeatherLoop },
-                    onOpenWeatherSheet = { state.showWeatherSheet = true },
+                    onOpenWeatherSheet = {
+                        state.weatherSheetInitialExpanded = false
+                        state.showWeatherSheet = true
+                    },
                     onOpenAllLegends = { state.showAllLegendsDialog = true },
                     onCloseWeatherOverlay = {
                         state.isPlayingWeatherLoop = false
@@ -1218,6 +1234,7 @@ private fun MapScreenDialogsHost(
         customOrigin = state.customOrigin,
         tempSearchPin = state.tempSearchPin,
         showWeatherSheet = state.showWeatherSheet,
+        weatherSheetInitialExpanded = state.weatherSheetInitialExpanded,
         showFiresWindow = state.showFiresWindow,
         showTropicalWindow = state.showTropicalWindow,
         extendedWeatherReport = state.extendedWeatherReport,
@@ -1373,8 +1390,14 @@ private fun MapScreenDialogsHost(
             state.isFollowingCamera = false
         },
         onDismissStartOriginDialog = { state.showStartOriginDialog = false },
-        onOpenWeatherSheet = { state.showWeatherSheet = true },
-        onDismissWeatherSheet = { state.showWeatherSheet = false },
+        onOpenWeatherSheet = {
+            state.weatherSheetInitialExpanded = false
+            state.showWeatherSheet = true
+        },
+        onDismissWeatherSheet = {
+            state.showWeatherSheet = false
+            state.weatherSheetInitialExpanded = false
+        },
         onRefreshExtendedWeather = {
             state.loadExtendedWeatherForTarget(
                 lat = weatherTargetLat,

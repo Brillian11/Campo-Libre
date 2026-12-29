@@ -11,7 +11,7 @@ enum class EngineSlot(val displayName: String, val estActiveMb: Int) {
     NONE("Unloaded", 0),
     BM25_RETRIEVER("BM25 Retriever", 28),
     EMBEDDING_MODEL("Semantic Embedder", 160),
-    ONLINE_AI("Online Gemini AI", 14),
+    ONLINE_AI("Cloud AI API", 14),
     LOCAL_GGUF_MODEL("Local GGUF", 420),
     LIBRARY_READER("Library Reader", 52),
     MAP_CANVAS("Topo Map Engine", 46),

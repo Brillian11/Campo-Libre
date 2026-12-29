@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.DropdownMenu
@@ -104,6 +105,7 @@ fun DynamicNomadTopBar(
     onOpenGovernor: () -> Unit,
     onToggleTheme: () -> Unit,
     onOpenSettings: () -> Unit = {},
+    onOpenWidgets: () -> Unit = {},
     onOpenGames: () -> Unit = {},
     isServerRunning: Boolean = false,
     serverUrlLabel: String = "",
@@ -501,6 +503,15 @@ fun DynamicNomadTopBar(
                         modifier = Modifier.testTag("global_header_connect_server")
                     )
                     HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Widgets") },
+                        leadingIcon = { Icon(Icons.Rounded.Widgets, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            onOpenWidgets()
+                        },
+                        modifier = Modifier.testTag("global_header_widgets_item")
+                    )
                     DropdownMenuItem(
                         text = { Text(s.settingsTitle) },
                         leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },

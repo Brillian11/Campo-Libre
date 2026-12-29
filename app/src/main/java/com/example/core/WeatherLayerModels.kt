@@ -235,7 +235,24 @@ data class ExtendedWeatherReport(
     val hourlyWeatherCode: List<Int?> = emptyList(),
     val hourlyAqi: List<Int?> = emptyList(),
     val dailyForecast: List<DailyForecastDay> = emptyList(),
+    val timezoneId: String? = null,
     val isOfflineFallback: Boolean = false,
+    val fetchedAtMs: Long = System.currentTimeMillis()
+)
+
+data class SpotWeatherSnapshot(
+    val latitude: Double,
+    val longitude: Double,
+    val forecastBaseUrl: String = WeatherDataSource.OPEN_METEO.baseUrl,
+    val tempC: Double? = null,
+    val apparentTempC: Double? = null,
+    val weatherCode: Int? = null,
+    val isDay: Boolean? = null,
+    val humidityPct: Int? = null,
+    val windSpeedKmh: Double? = null,
+    val windDirDeg: Double? = null,
+    val cloudPct: Int? = null,
+    val timezoneId: String? = null,
     val fetchedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -298,6 +315,7 @@ data class WeatherCachePayload(
     val hazardsFetchedAtMs: Long = 0L,
     val aqiFetchedAtMs: Long = 0L,
     val radarFetchedAtMs: Long = 0L,
+    val timezoneId: String? = null,
     val isFromCache: Boolean = false
 )
 

@@ -99,6 +99,7 @@ fun WeatherDashboardSheet(
     sourceTitle: String,
     isLoading: Boolean,
     hourOffset: Int,
+    initialExpanded: Boolean = false,
     onRefresh: () -> Unit,
     onCopyCoords: (String) -> Unit,
     onDismiss: () -> Unit
@@ -106,17 +107,18 @@ fun WeatherDashboardSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
     val weatherUnit = LocalWeatherUnit.current
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(initialExpanded) { mutableStateOf(initialExpanded) }
 
     val solarLunar = remember(targetLat, targetLon) {
         SolarLunarMath.compute(targetLat, targetLon)
     }
 
-    val startIdx = remember(report?.hourlyTimesIso) {
+    val startIdx = remember(report?.hourlyTimesIso, report?.timezoneId) {
         val times = report?.hourlyTimesIso.orEmpty()
         if (times.isEmpty()) 0
         else {
-            val prefix = SimpleDateFormat("yyyy-MM-dd'T'HH", Locale.US).format(Date())
+            val tz = com.example.widgets.WidgetSnapshotStore.resolveTimeZone(report?.timezoneId)
+            val prefix = SimpleDateFormat("yyyy-MM-dd'T'HH", Locale.US).apply { timeZone = tz }.format(Date())
             times.indexOfFirst { it.startsWith(prefix) }.coerceAtLeast(0)
         }
     }
@@ -560,7 +562,8 @@ fun WeatherDashboardSheet(
                     SunCycleCurveCard(
                         lat = targetLat,
                         lon = targetLon,
-                        report = solarLunar
+                        report = solarLunar,
+                        timezoneId = report?.timezoneId
                     )
 
                     // 9. Moon phase graphic (offline synodic calc)

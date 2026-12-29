@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -93,6 +94,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AskEngineMode
+import com.example.core.CloudAiProvider
+import com.example.core.CloudModelInfo
+import com.example.core.CloudProviderState
 import com.example.core.LoadedModelState
 import com.example.core.LocalAppStrings
 import com.example.core.ModelCapabilityAdvisor
@@ -105,6 +109,7 @@ import com.example.data.db.AskRecordEntity
 import com.example.data.db.ChatSessionEntity
 import com.example.data.db.PackEntryEntity
 import com.example.ui.components.ChatHistorySheet
+import com.example.ui.components.CloudAiConfigSheet
 import com.example.ui.components.LocalKnowledgeImageStrip
 import com.example.ui.components.RichMarkdownText
 import com.example.ui.components.StatusTag
@@ -158,6 +163,24 @@ fun AskScreen(
     embedIndexingState: NomadViewModel.EmbedIndexUiState = NomadViewModel.EmbedIndexUiState(),
     semanticVectorCount: Int = 0,
     onReindexSemanticVectors: () -> Unit = {},
+    openApiConfigNonce: Int = 0,
+    cloudProviderStates: List<CloudProviderState> = emptyList(),
+    activeCloudProvider: CloudAiProvider = CloudAiProvider.GEMINI,
+    activeCloudModelId: String? = null,
+    cloudKbSearchEnabled: Boolean = true,
+    cloudDocsCount: Int = 0,
+    cloudChunkCount: Int = 0,
+    cloudZimPackCount: Int = 0,
+    cloudModelsFetchBusy: Boolean = false,
+    cloudModelsFetchError: String? = null,
+    onReadCloudApiKey: (CloudAiProvider) -> String = { "" },
+    onSaveCloudApiKey: (CloudAiProvider, String) -> Unit = { _, _ -> },
+    onClearCloudApiKey: (CloudAiProvider) -> Unit = {},
+    onSaveCustomCloudEndpoint: (String, String) -> Unit = { _, _ -> },
+    onFetchCloudModels: (CloudAiProvider, String?, String?, String?) -> Unit = { _, _, _, _ -> },
+    onSelectCloudModel: (CloudAiProvider, CloudModelInfo) -> Unit = { _, _ -> },
+    onToggleCloudKbSearch: (Boolean) -> Unit = {},
+    onDismissCloudFetchError: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val s = LocalAppStrings.current
@@ -167,6 +190,7 @@ fun AskScreen(
     val listState = rememberLazyListState()
     var showModelPicker by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
+    var showApiConfigSheet by remember { mutableStateOf(false) }
     val hostView = LocalView.current
 
     val keepScreenOn = aiMaxMode && askMode == AskEngineMode.LOCAL_GGUF && loadedModel != null
@@ -182,6 +206,9 @@ fun AskScreen(
     }
     LaunchedEffect(openModelPickerNonce) {
         if (openModelPickerNonce > 0) showModelPicker = true
+    }
+    LaunchedEffect(openApiConfigNonce) {
+        if (openApiConfigNonce > 0) showApiConfigSheet = true
     }
 
     val selectedLocalPack = remember(downloadedModels, selectedLocalModelPackId) {
@@ -224,12 +251,21 @@ fun AskScreen(
         }
     }
 
+    val activeCloudState = remember(cloudProviderStates, activeCloudProvider) {
+        cloudProviderStates.firstOrNull { it.provider == activeCloudProvider }
+    }
+    val activeCloudModel = remember(activeCloudState, activeCloudModelId) {
+        activeCloudState?.fetchedModels?.firstOrNull { it.id == activeCloudModelId }
+    }
     val activeChipLabel = when {
+        askMode == AskEngineMode.CLOUD_API && activeCloudModel != null -> activeCloudModel.displayName
+        askMode == AskEngineMode.CLOUD_API -> activeCloudState?.effectiveShortLabel ?: askMode.label
         askMode == AskEngineMode.LOCAL_GGUF && loadedModel != null -> loadedModel.name
         askMode == AskEngineMode.LOCAL_GGUF && selectedLocalPack != null -> selectedLocalPack.name
         else -> askMode.label
     }
     val activeChipIcon = when (askMode) {
+        AskEngineMode.CLOUD_API -> Icons.Rounded.Cloud
         AskEngineMode.LOCAL_GGUF -> Icons.Rounded.Memory
         AskEngineMode.LOCAL_BM25 -> Icons.Rounded.Search
     }
@@ -268,6 +304,10 @@ fun AskScreen(
                     }
                     Text(
                         text = when {
+                            askMode == AskEngineMode.CLOUD_API && activeCloudModel != null ->
+                                "Ask ${activeCloudModel.displayName}"
+                            askMode == AskEngineMode.CLOUD_API ->
+                                "Configure AI API Key & Fetch Models"
                             needsModelLoad -> "${s.askTapLoadPrefix}${selectedLocalPack?.name?.substringBefore(" (") ?: "model"}"
                             askMode == AskEngineMode.LOCAL_GGUF -> s.askChatOfflineTitle
                             else -> s.askSearchLibraryTitle
@@ -276,7 +316,17 @@ fun AskScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
-                    if (!needsModelLoad) {
+                    if (askMode == AskEngineMode.CLOUD_API && activeCloudModel == null) {
+                        Button(
+                            onClick = { showApiConfigSheet = true },
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.testTag("ask_empty_configure_api_button")
+                        ) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("AI API Keys & Models")
+                        }
+                    } else if (!needsModelLoad) {
                         val starterList = if (isLowModelActive) s.safeStarterPrompts else s.standardStarterPrompts
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -428,6 +478,14 @@ fun AskScreen(
                                             }
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (askMode == AskEngineMode.CLOUD_API) {
+                                                OutlinedButton(
+                                                    onClick = { showApiConfigSheet = true },
+                                                    modifier = Modifier.testTag("ask_error_api_settings_button")
+                                                ) {
+                                                    Text("API Settings")
+                                                }
+                                            }
                                             OutlinedButton(onClick = { onRetryOnlineAi(onlineAiState.query) }) {
                                                 Text("Retry")
                                             }
@@ -435,7 +493,7 @@ fun AskScreen(
                                                 onDismissOnlineError()
                                                 onSelectAskMode(AskEngineMode.LOCAL_BM25)
                                             }) {
-                                                Text("Switch to Offline")
+                                                Text("Offline")
                                             }
                                         }
                                     }
@@ -681,6 +739,10 @@ fun AskScreen(
                                     if (queryDraft.isEmpty()) {
                                         Text(
                                             text = when {
+                                                askMode == AskEngineMode.CLOUD_API && activeCloudModel != null ->
+                                                    if (cloudKbSearchEnabled) "Ask ${activeCloudModel.displayName} (with local KB)…"
+                                                    else "Ask ${activeCloudModel.displayName}…"
+                                                askMode == AskEngineMode.CLOUD_API -> "Tap API Settings to pick a model…"
                                                 askMode == AskEngineMode.LOCAL_GGUF && loadedModel != null ->
                                                     s.askComposerModelHint.replace("{model}", loadedModel.name)
                                                 else -> s.askComposerSearchHint
@@ -778,7 +840,43 @@ fun AskScreen(
             embedIndexingState = embedIndexingState,
             semanticVectorCount = semanticVectorCount,
             onReindexSemanticVectors = onReindexSemanticVectors,
+            cloudProviderStates = cloudProviderStates,
+            activeCloudProvider = activeCloudProvider,
+            activeCloudModelId = activeCloudModelId,
+            onSelectCloudModel = { provider, model ->
+                onSelectCloudModel(provider, model)
+                showModelPicker = false
+            },
+            onOpenCloudApiConfig = {
+                showModelPicker = false
+                showApiConfigSheet = true
+            },
             onDismiss = { showModelPicker = false }
+        )
+    }
+
+    if (showApiConfigSheet) {
+        CloudAiConfigSheet(
+            providerStates = cloudProviderStates,
+            activeProvider = activeCloudProvider,
+            activeModelId = activeCloudModelId,
+            kbSearchEnabled = cloudKbSearchEnabled,
+            docsCount = cloudDocsCount,
+            chunkCount = cloudChunkCount,
+            zimPackCount = cloudZimPackCount,
+            denseSemanticReady = semanticSearchEnabled &&
+                downloadedEmbedModels.any { it.id == selectedEmbeddingPackId },
+            isFetchingModels = cloudModelsFetchBusy,
+            fetchError = cloudModelsFetchError,
+            onReadExistingKey = onReadCloudApiKey,
+            onSaveApiKey = onSaveCloudApiKey,
+            onClearApiKey = onClearCloudApiKey,
+            onSaveCustomEndpoint = onSaveCustomCloudEndpoint,
+            onFetchModels = onFetchCloudModels,
+            onSelectModel = onSelectCloudModel,
+            onToggleKbSearch = onToggleCloudKbSearch,
+            onDismissFetchError = onDismissCloudFetchError,
+            onDismiss = { showApiConfigSheet = false }
         )
     }
 
@@ -804,6 +902,8 @@ fun AskModelPickerPill(
     onClick: () -> Unit,
     aiMaxMode: Boolean = false,
     semanticSearchActive: Boolean = false,
+    cloudModelLabel: String? = null,
+    cloudKbActive: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val needsModelLoad = askMode == AskEngineMode.LOCAL_GGUF &&
@@ -811,11 +911,14 @@ fun AskModelPickerPill(
         loadedModel?.packId != selectedLocalPack.id
     val showMaxBadge = aiMaxMode && askMode == AskEngineMode.LOCAL_GGUF && loadedModel != null
     val label = when {
+        askMode == AskEngineMode.CLOUD_API && !cloudModelLabel.isNullOrBlank() -> cloudModelLabel
+        askMode == AskEngineMode.CLOUD_API -> askMode.shortLabel
         askMode == AskEngineMode.LOCAL_GGUF && loadedModel != null -> loadedModel.name
         askMode == AskEngineMode.LOCAL_GGUF && selectedLocalPack != null -> selectedLocalPack.name
         else -> askMode.shortLabel
     }
     val icon = when (askMode) {
+        AskEngineMode.CLOUD_API -> Icons.Rounded.Cloud
         AskEngineMode.LOCAL_GGUF -> Icons.Rounded.Memory
         AskEngineMode.LOCAL_BM25 -> Icons.Rounded.Search
     }
@@ -874,13 +977,13 @@ fun AskModelPickerPill(
                     )
                 }
             }
-            if (semanticSearchActive) {
+            if (semanticSearchActive || (askMode == AskEngineMode.CLOUD_API && cloudKbActive)) {
                 Surface(
                     color = NomadTheme.colors.infoContainer,
                     shape = RoundedCornerShape(999.dp)
                 ) {
                     Text(
-                        text = "RAG",
+                        text = if (askMode == AskEngineMode.CLOUD_API && !semanticSearchActive) "KB" else "RAG",
                         fontFamily = MonoFontFamily,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = NomadTheme.colors.info,
@@ -1357,6 +1460,11 @@ private fun ModelPickerSheet(
     embedIndexingState: NomadViewModel.EmbedIndexUiState,
     semanticVectorCount: Int,
     onReindexSemanticVectors: () -> Unit,
+    cloudProviderStates: List<CloudProviderState>,
+    activeCloudProvider: CloudAiProvider,
+    activeCloudModelId: String?,
+    onSelectCloudModel: (CloudAiProvider, CloudModelInfo) -> Unit,
+    onOpenCloudApiConfig: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -1756,10 +1864,107 @@ private fun ModelPickerSheet(
                 }
             }
 
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Cloud AI (User API Keys — only live server-fetched models shown)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Cloud AI (API Key)",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                val configuredCloudItems = remember(cloudProviderStates) {
+                    cloudProviderStates.mapNotNull { st ->
+                        val picked = st.selectedModelId?.let { selId ->
+                            st.fetchedModels.firstOrNull { it.id == selId }
+                        } ?: st.fetchedModels.firstOrNull()
+                        if (picked != null && st.isConfigured) st to picked else null
+                    }
+                }
+
+                configuredCloudItems.forEach { (pState, model) ->
+                    val isActive = askMode == AskEngineMode.CLOUD_API &&
+                        activeCloudProvider == pState.provider &&
+                        activeCloudModelId == model.id
+                    Surface(
+                        color = if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        else MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isActive) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectCloudModel(pState.provider, model) }
+                            .testTag("picker_cloud_model_${pState.provider.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Cloud,
+                                    contentDescription = null,
+                                    tint = if (isActive) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = model.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${pState.effectiveShortLabel} · ${pState.fetchedModels.size} fetched",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (isActive) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "Active cloud model",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = onOpenCloudApiConfig,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("picker_configure_api_keys_button"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Configure API Keys & Models")
+                }
+            }
+
             OutlinedButton(
                 onClick = onDownloadModels,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .testTag("picker_download_models_button"),
                 shape = RoundedCornerShape(12.dp)
             ) {

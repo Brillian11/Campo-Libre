@@ -823,10 +823,11 @@ internal fun UvIndexArcCard(
 internal fun SunCycleCurveCard(
     lat: Double,
     lon: Double,
-    report: SolarLunarReport
+    report: SolarLunarReport,
+    timezoneId: String? = null
 ) {
     val amber = Color(0xFFFBBF24)
-    val tz = TimeZone.getDefault()
+    val tz = com.example.widgets.WidgetSnapshotStore.resolveTimeZone(timezoneId)
     val nowCal = Calendar.getInstance(tz)
     val tzHours = tz.getOffset(nowCal.timeInMillis) / 3_600_000.0
     val nowMin = nowCal.get(Calendar.HOUR_OF_DAY) * 60.0 + nowCal.get(Calendar.MINUTE)

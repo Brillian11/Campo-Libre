@@ -13,4 +13,10 @@
     <string name="cd_store_more_menu">Store menu and settings</string>
     <string name="cd_store_search">Search store</string>
     <string name="cd_games_search">Search games</string>
+    <string name="widget_desc_weather">Live temperature, condition art, and active hazard alerts.</string>
+    <string name="widget_desc_navigation">GPS coordinates, track recording distance, pins, and tracks.</string>
+    <string name="widget_desc_ai">Loaded local AI model, engine profile, and live RAM usage.</string>
+    <string name="widget_desc_server_qr">Start or stop the LAN Field Server with a scannable QR code.</string>
+    <string name="widget_desc_tools">Live compass heading and quick shortcuts for SOS torch and barometer.</string>
+    <string name="widget_desc_library">Offline books, installed ZIM packs, and active download progress.</string>
 </resources>

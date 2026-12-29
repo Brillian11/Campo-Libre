@@ -28,9 +28,11 @@ import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -89,6 +91,7 @@ fun FieldServerConnectSheet(
 ) {
     var serverAddress by remember { mutableStateOf(connectedServer?.baseUrl.orEmpty()) }
     var password by remember { mutableStateOf("") }
+    var showQrScanner by remember { mutableStateOf(false) }
 
     val uploadPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -244,16 +247,31 @@ fun FieldServerConnectSheet(
                 }
             }
 
-            OutlinedTextField(
-                value = serverAddress,
-                onValueChange = { serverAddress = it },
-                label = { Text("Server IP or URL") },
-                placeholder = { Text("192.168.1.42:8765") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("field_server_address_input")
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = serverAddress,
+                    onValueChange = { serverAddress = it },
+                    label = { Text("Server IP or URL") },
+                    placeholder = { Text("192.168.1.42:8765") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("field_server_address_input")
+                )
+                FilledTonalIconButton(
+                    onClick = { showQrScanner = true },
+                    modifier = Modifier.testTag("field_server_scan_qr_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QrCodeScanner,
+                        contentDescription = "Scan server QR code"
+                    )
+                }
+            }
 
             OutlinedTextField(
                 value = password,
@@ -292,6 +310,18 @@ fun FieldServerConnectSheet(
             }
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            onQrResult = { scannedUrl ->
+                serverAddress = scannedUrl
+                if (password.isNotBlank() || scannedUrl.startsWith("http")) {
+                    onConnect(scannedUrl, password)
+                }
+            },
+            onDismiss = { showQrScanner = false }
+        )
     }
 }
 

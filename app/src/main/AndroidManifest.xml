@@ -6,9 +6,19 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="tiramisu" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Camera used for optional Geotag Watermark Field Photos and offline LAN Server QR scanning. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- Optional user-granted Do Not Disturb policy access used ONLY when Max Mode is enabled during local AI chat. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Notifications & Foreground Services so downloads, GPS tracking, and navigation keep running when the phone is locked. -->
@@ -125,6 +135,81 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <receiver
+            android:name=".widgets.WeatherAlertsWidgetProvider"
+            android:exported="false"
+            android:label="Weather &amp; Alerts">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_weather" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.NavigationMapWidgetProvider"
+            android:exported="false"
+            android:label="Navigation &amp; Map">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_navigation" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.AiRamWidgetProvider"
+            android:exported="false"
+            android:label="Device Status">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_ai" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.LanServerQrWidgetProvider"
+            android:exported="false"
+            android:label="LAN Server &amp; QR">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widgets.ACTION_TOGGLE_SERVER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_server_qr" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.FieldToolsSosWidgetProvider"
+            android:exported="false"
+            android:label="Field Tools &amp; SOS">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_tools" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.LibraryDownloadsWidgetProvider"
+            android:exported="false"
+            android:label="Library &amp; Downloads">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widgets.ACTION_LIBRARY_PREV" />
+                <action android:name="com.example.widgets.ACTION_LIBRARY_NEXT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_library" />
+        </receiver>
+
     </application>
 
 </manifest>

@@ -188,6 +188,7 @@ object WeatherLayerClient {
             (System.currentTimeMillis() - existingGlobalFetchedAtMs) > 30 * 60_000L
 
         val gridDef = async(Dispatchers.IO) { fetchForecastGrid(coords, forecastBaseUrl) }
+        val tzDef = async(Dispatchers.IO) { fetchLocationTimezone(centerLat, centerLon) }
         val globalDef = if (needGlobal) {
             async(Dispatchers.IO) { fetchGlobalForecastGrid(forecastBaseUrl) }
         } else null
@@ -231,6 +232,7 @@ object WeatherLayerClient {
         val finalGlobalGrid = globalGrid?.first ?: existingGlobalGrid
         val finalGlobalTs = globalGrid?.second ?: if (existingGlobalGrid.isNotEmpty()) existingGlobalFetchedAtMs else 0L
 
+        val resolvedTz = tzDef.await()
         WeatherCachePayload(
             gridPoints = grid.orEmpty(),
             globalGridPoints = finalGlobalGrid,
@@ -246,9 +248,22 @@ object WeatherLayerClient {
             aqiFetchedAtMs = if (aqi != null) now else 0L,
             radarFetchedAtMs = if (radar != null) now else 0L,
             hazardsFetchedAtMs = if (hazardsPresent) now else 0L,
+            timezoneId = resolvedTz,
             isFromCache = false
         )
     }
+
+    private suspend fun fetchLocationTimezone(lat: Double, lon: Double): String? = runCatching {
+        val url = String.format(
+            Locale.US,
+            "%s?latitude=%.4f&longitude=%.4f&current=is_day&timezone=auto",
+            WeatherDataSource.OPEN_METEO.baseUrl,
+            lat,
+            lon
+        )
+        val body = executeGetCancellable(url, "Timezone") ?: return@runCatching null
+        JSONObject(body).optString("timezone").takeIf { it.isNotBlank() && it != "null" }
+    }.getOrNull()
 
     private suspend fun fetchGlobalForecastGrid(forecastBaseUrl: String): List<WeatherGridPoint>? = coroutineScope {
         val chunks = buildGlobalGridCoords().chunked(45)
@@ -947,6 +962,7 @@ object WeatherCacheStore {
         runCatching {
             val root = JSONObject().apply {
                 put("tz", "GMT")
+                if (!payload.timezoneId.isNullOrBlank()) put("timezoneId", payload.timezoneId)
                 put("centerLat", payload.centerLat)
                 put("centerLon", payload.centerLon)
                 put("gridSpanDeg", payload.gridSpanDeg)
@@ -1183,6 +1199,7 @@ object WeatherCacheStore {
                 aqiFetchedAtMs = root.optLong("aqiFetchedAtMs"),
                 radarFetchedAtMs = root.optLong("radarFetchedAtMs"),
                 hazardsFetchedAtMs = root.optLong("hazardsFetchedAtMs"),
+                timezoneId = root.optString("timezoneId").takeIf { it.isNotBlank() && it != "null" },
                 isFromCache = true
             )
         }.getOrNull()

@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -171,6 +172,7 @@ fun SettingsScreen(
     onSetCustomSafFolder: (android.net.Uri?) -> Unit,
     onClearPartialDownloads: () -> Unit,
     onOpenGovernor: () -> Unit,
+    onOpenWidgets: () -> Unit = {},
     onOpenAbout: () -> Unit,
     serverConfig: NomadServerConfig = NomadServerConfig(),
     serverStatus: NomadServerStatus = NomadServerStatus(),
@@ -822,6 +824,14 @@ fun SettingsScreen(
                 // 7. System & About
                 item {
                     SettingsSectionCard(title = "SYSTEM") {
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Widgets,
+                            title = "Widgets Hub",
+                            onClick = onOpenWidgets,
+                            showChevron = true,
+                            testTag = "settings_widgets_row"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsActionRow(
                             icon = if (notificationsAllowed) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
                             title = if (notificationsAllowed) s.notificationsAllowedTitle else s.notificationsBlockedTitle,

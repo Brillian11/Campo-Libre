@@ -23,7 +23,8 @@ data class GpsFix(
     val hasAccuracy: Boolean = false,
     val bearingDeg: Float = 0f,
     val hasBearing: Boolean = false,
-    val timestampMs: Long = System.currentTimeMillis()
+    val timestampMs: Long = System.currentTimeMillis(),
+    val provider: String = ""
 ) {
     val pair: Pair<Double, Double> get() = latitude to longitude
 }
@@ -215,6 +216,7 @@ class LocationTracker(private val context: Context) {
         hasAccuracy = hasAccuracy(),
         bearingDeg = if (hasBearing()) bearing else 0f,
         hasBearing = hasBearing(),
-        timestampMs = if (time > 0L) time else System.currentTimeMillis()
+        timestampMs = if (time > 0L) time else System.currentTimeMillis(),
+        provider = provider.orEmpty()
     )
 }

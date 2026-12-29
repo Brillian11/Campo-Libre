@@ -2,6 +2,7 @@ package com.example.core
 
 import android.content.Context
 import android.os.Environment
+import android.os.Process
 import android.os.StatFs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -9,7 +10,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -55,6 +59,11 @@ data class DownloadedKolibriResult(
  * - Deterministic hash-suffixed filenames to prevent cross-archive collisions
  */
 object PackDownloader {
+    internal const val IO_BUFFER_BYTES = 256 * 1024
+    internal const val UI_PROGRESS_INTERVAL_MS = 450L
+    private const val NANOS_PER_MS = 1_000_000L
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
+
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
@@ -62,6 +71,34 @@ object PackDownloader {
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
+
+    internal fun shouldEmitProgress(nowMs: Long, lastEmitMs: Long, force: Boolean = false): Boolean {
+        return force || lastEmitMs <= 0L || (nowMs - lastEmitMs) >= UI_PROGRESS_INTERVAL_MS
+    }
+
+    internal fun bytesToHex(bytes: ByteArray): String {
+        val out = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            out[i * 2] = HEX_CHARS[v ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(out)
+    }
+
+    private inline fun <T> withBackgroundPriority(block: () -> T): T {
+        val prevPriority = runCatching { Process.getThreadPriority(Process.myTid()) }.getOrNull()
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+        return try {
+            block()
+        } finally {
+            if (prevPriority != null) {
+                runCatching { Process.setThreadPriority(prevPriority) }
+            }
+        }
+    }
+
+    private fun monotonicMs(): Long = System.nanoTime() / NANOS_PER_MS
 
     fun resolveWritablePacksDir(
         context: Context,
@@ -218,10 +255,11 @@ object PackDownloader {
         safeFileName: String,
         fallbackTotalBytes: Long,
         onProgress: (DownloadProgress) -> Unit
-    ): Pair<File, String> {
+    ): Pair<File, String> = withBackgroundPriority {
         val partFile = File(targetDir, "$safeFileName.part")
         val finalFile = File(targetDir, safeFileName)
         var allowResume = partFile.exists() && partFile.length() > 0L
+        var inlineSha256: String? = null
 
         for (attempt in 0..1) {
             val existingBytes = if (allowResume && partFile.exists()) partFile.length() else 0L
@@ -262,30 +300,40 @@ object PackDownloader {
                 }
                 var written = if (isResumed) existingBytes else 0L
                 val stream = resp.body?.byteStream() ?: error("Empty download stream from server.")
+                // Compute SHA-256 inline for fresh downloads so we never re-read multi-GB files twice.
+                val inlineDigest = if (!isResumed) MessageDigest.getInstance("SHA-256") else null
 
-                FileOutputStream(partFile, isResumed).use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    var lastEmit = 0L
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val read = stream.read(buf)
-                        if (read <= 0) break
-                        out.write(buf, 0, read)
-                        written += read
-                        val now = System.currentTimeMillis()
-                        if (now - lastEmit >= 180L) {
-                            lastEmit = now
-                            onProgress(
-                                DownloadProgress(
-                                    downloadedBytes = written,
-                                    totalBytes = expectedTotal,
-                                    statusNote = if (isResumed) "Resuming" else "Downloading"
+                FileOutputStream(partFile, isResumed).use { rawOut ->
+                    BufferedOutputStream(rawOut, IO_BUFFER_BYTES).use { out ->
+                        val buf = ByteArray(IO_BUFFER_BYTES)
+                        var lastEmitMs = 0L
+                        val statusNote = if (isResumed) "Resuming" else "Downloading"
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = stream.read(buf)
+                            if (read <= 0) break
+                            out.write(buf, 0, read)
+                            inlineDigest?.update(buf, 0, read)
+                            written += read
+                            val nowMs = monotonicMs()
+                            if (shouldEmitProgress(nowMs, lastEmitMs)) {
+                                lastEmitMs = nowMs
+                                onProgress(
+                                    DownloadProgress(
+                                        downloadedBytes = written,
+                                        totalBytes = expectedTotal,
+                                        statusNote = statusNote
+                                    )
                                 )
-                            )
+                            }
                         }
+                        out.flush()
                     }
-                    out.flush()
-                    runCatching { out.fd.sync() }
+                    runCatching { rawOut.fd.sync() }
+                }
+                if (inlineDigest != null) {
+                    inlineSha256 = bytesToHex(inlineDigest.digest())
+                } else {
                     onProgress(DownloadProgress(written, expectedTotal, "Verifying SHA-256…"))
                 }
                 false
@@ -297,20 +345,41 @@ object PackDownloader {
             "Downloaded file is empty — server closed the connection early."
         }
 
+        val sha = inlineSha256 ?: computeFileSha256(partFile) { hashed, total ->
+            val pct = if (total > 0L) ((hashed * 100L) / total).toInt().coerceIn(0, 100) else 0
+            onProgress(DownloadProgress(hashed, total, "Verifying SHA-256 ($pct%)…"))
+        }
+
+        commitFileSafely(partFile, finalFile)
+        finalFile to sha
+    }
+
+    internal suspend fun computeFileSha256(
+        file: File,
+        onProgress: ((hashedBytes: Long, totalBytes: Long) -> Unit)? = null
+    ): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        partFile.inputStream().use { input ->
-            val buf = ByteArray(64 * 1024)
+        val total = file.length()
+        var hashed = 0L
+        var lastEmitMs = 0L
+        BufferedInputStream(FileInputStream(file), IO_BUFFER_BYTES).use { input ->
+            val buf = ByteArray(IO_BUFFER_BYTES)
             while (true) {
                 coroutineContext.ensureActive()
                 val r = input.read(buf)
                 if (r <= 0) break
                 digest.update(buf, 0, r)
+                hashed += r
+                if (onProgress != null) {
+                    val nowMs = monotonicMs()
+                    if (shouldEmitProgress(nowMs, lastEmitMs, force = hashed >= total)) {
+                        lastEmitMs = nowMs
+                        onProgress(hashed, total)
+                    }
+                }
             }
         }
-        val sha = digest.digest().joinToString("") { "%02x".format(it) }
-
-        commitFileSafely(partFile, finalFile)
-        return finalFile to sha
+        return bytesToHex(digest.digest())
     }
 
     private fun commitFileSafely(partFile: File, finalFile: File) {
@@ -321,16 +390,18 @@ object PackDownloader {
             return
         }
         // Fallback for Android storage/FUSE edge cases where renameTo() returns false.
-        partFile.inputStream().use { input ->
-            FileOutputStream(finalFile).use { output ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val r = input.read(buf)
-                    if (r <= 0) break
-                    output.write(buf, 0, r)
+        BufferedInputStream(FileInputStream(partFile), IO_BUFFER_BYTES).use { input ->
+            FileOutputStream(finalFile).use { rawOut ->
+                BufferedOutputStream(rawOut, IO_BUFFER_BYTES).use { output ->
+                    val buf = ByteArray(IO_BUFFER_BYTES)
+                    while (true) {
+                        val r = input.read(buf)
+                        if (r <= 0) break
+                        output.write(buf, 0, r)
+                    }
+                    output.flush()
                 }
-                output.flush()
-                runCatching { output.fd.sync() }
+                runCatching { rawOut.fd.sync() }
             }
         }
         partFile.delete()
@@ -340,8 +411,9 @@ object PackDownloader {
     }
 
     private fun shortHexHash(value: String): String =
-        MessageDigest.getInstance("SHA-256")
-            .digest(value.toByteArray(Charsets.UTF_8))
-            .take(4)
-            .joinToString("") { "%02x".format(it) }
+        bytesToHex(
+            MessageDigest.getInstance("SHA-256")
+                .digest(value.toByteArray(Charsets.UTF_8))
+                .copyOf(4)
+        )
 }

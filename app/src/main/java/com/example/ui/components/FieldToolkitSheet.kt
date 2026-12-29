@@ -41,10 +41,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Construction
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.FlashlightOff
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.GpsFixed
@@ -138,6 +140,7 @@ data class FieldToolkitDeps(
     val fxRatesState: FxRatesState = FxRatesState(TravelCurrencyCatalog.BASELINE_RATES_USD, 0L, false),
     val isRefreshingFx: Boolean = false,
     val worldClockZones: List<String> = WorldClockCatalog.DEFAULT_ZONES,
+    val forecastBaseUrl: String = com.example.core.WeatherDataSource.OPEN_METEO.baseUrl,
     val onSaveIce: (IceMedicalProfile) -> Unit = {},
     val onStartTimer: (Int, String, String) -> Unit = { _, _, _ -> },
     val onClearTimer: () -> Unit = {},
@@ -156,6 +159,8 @@ data class FieldToolkitDeps(
     val onResetChecklistGroup: (Long) -> Unit = {},
     val onRefreshFx: () -> Unit = {},
     val onUpdateWorldClocks: (List<String>) -> Unit = {},
+    val onSavePhotoPin: (name: String, lat: Double, lon: Double, elevationM: Int, notes: String, photoUri: String) -> Unit = { _, _, _, _, _, _ -> },
+    val onConnectPeerFromQr: (String) -> Unit = {},
     val onNotify: (String) -> Unit = {}
 )
 
@@ -170,6 +175,15 @@ enum class FieldToolId(
     val secondaryColor: Color,
     val badge: String? = null
 ) {
+    GEO_CAMERA(
+        title = "Field Camera",
+        subtitle = "Photo, Video & smart QR with geotag watermark",
+        category = "Field Ops",
+        icon = Icons.Rounded.CameraAlt,
+        accentColor = Color(0xFFD97706),
+        secondaryColor = Color(0xFF92400E),
+        badge = "CAM"
+    ),
     COMPASS(
         title = "Compass",
         subtitle = "True & Magnetic North, declination & bearing lock",
@@ -269,6 +283,15 @@ enum class FieldToolId(
         icon = Icons.Rounded.Public,
         accentColor = Color(0xFF4F46E5),
         secondaryColor = Color(0xFF4338CA)
+    ),
+    QR_SCANNER(
+        title = "QR Scanner",
+        subtitle = "Scan LAN server hubs & geo: coordinates offline",
+        category = "Field Ops",
+        icon = Icons.Rounded.QrCodeScanner,
+        accentColor = Color(0xFF0284C7),
+        secondaryColor = Color(0xFF075985),
+        badge = "SCAN"
     )
 }
 
@@ -284,6 +307,9 @@ fun FieldToolkitDialog(
     deps: FieldToolkitDeps = FieldToolkitDeps(),
     onDismiss: () -> Unit
 ) {
+    var isCameraFullscreen by remember(initialTool) {
+        mutableStateOf(initialTool == FieldToolId.GEO_CAMERA)
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -292,9 +318,11 @@ fun FieldToolkitDialog(
             Surface(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
-                color = MaterialTheme.colorScheme.background
+                    .then(
+                        if (isCameraFullscreen) Modifier
+                        else Modifier.statusBarsPadding().navigationBarsPadding()
+                    ),
+                color = if (isCameraFullscreen) Color(0xFF050706) else MaterialTheme.colorScheme.background
             ) {
                 FieldToolkitPanel(
                     initialTool = initialTool,
@@ -304,6 +332,7 @@ fun FieldToolkitDialog(
                     onDropPin = onDropPin,
                     deps = deps,
                     showHeaderChrome = true,
+                    onCameraFullscreenChange = { isCameraFullscreen = it },
                     onDismiss = onDismiss
                 )
             }
@@ -331,11 +360,20 @@ fun FieldToolkitPanel(
     onDropPin: (name: String, lat: Double, lon: Double, notes: String) -> Unit,
     deps: FieldToolkitDeps = FieldToolkitDeps(),
     showHeaderChrome: Boolean = false,
+    onCameraFullscreenChange: (Boolean) -> Unit = {},
     onDismiss: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var activeTool by rememberSaveable(initialTool) { mutableStateOf(initialTool) }
     var selectedCategory by rememberSaveable { mutableStateOf("All") }
+
+    val isCameraFullscreen = activeTool == FieldToolId.GEO_CAMERA
+    LaunchedEffect(isCameraFullscreen) {
+        onCameraFullscreenChange(isCameraFullscreen)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onCameraFullscreenChange(false) }
+    }
 
     val categories = remember {
         listOf("All") + FieldToolId.entries.map { it.category }.distinct()
@@ -362,7 +400,7 @@ fun FieldToolkitPanel(
             .background(MaterialTheme.colorScheme.background)
     ) {
         val s = LocalAppStrings.current
-        if (showHeaderChrome || activeTool != null) {
+        if ((showHeaderChrome || activeTool != null) && activeTool != FieldToolId.GEO_CAMERA) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -621,6 +659,28 @@ fun FieldToolkitPanel(
                             onRefreshFx = deps.onRefreshFx,
                             onUpdateWorldClocks = deps.onUpdateWorldClocks
                         )
+                        FieldToolId.GEO_CAMERA -> GeoCameraToolPane(
+                            gpsLocation = gpsLocation,
+                            gpsFix = gpsFix,
+                            forecastBaseUrl = deps.forecastBaseUrl,
+                            onSavePhotoPin = deps.onSavePhotoPin,
+                            onSaveSitrep = deps.onSaveSitrep,
+                            onNotify = deps.onNotify,
+                            onConnectLanUrl = deps.onConnectPeerFromQr,
+                            onDropPin = onDropPin,
+                            onBack = {
+                                if (initialTool == FieldToolId.GEO_CAMERA && onDismiss != null) {
+                                    onDismiss()
+                                } else {
+                                    activeTool = null
+                                }
+                            }
+                        )
+                        FieldToolId.QR_SCANNER -> QrScannerToolPane(
+                            onConnectLanUrl = deps.onConnectPeerFromQr,
+                            onDropPin = onDropPin,
+                            onNotify = deps.onNotify
+                        )
                     }
                 }
             }
@@ -635,45 +695,47 @@ private fun ToolkitDrawerTile(
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onLaunch)
             .padding(vertical = 4.dp, horizontal = 2.dp)
             .testTag("toolkit_tile_${tool.name.lowercase()}"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
+        Surface(
             modifier = Modifier
-                .fillMaxWidth(0.84f)
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(20.dp))
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(tool.accentColor, tool.secondaryColor)
-                    )
-                ),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth(0.86f)
+                .aspectRatio(1f),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
-            Icon(
-                imageVector = tool.icon,
-                contentDescription = tool.title,
-                tint = Color.White,
-                modifier = Modifier.size(30.dp)
-            )
-            if (!tool.badge.isNullOrBlank()) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(5.dp),
-                    shape = RoundedCornerShape(6.dp),
-                    color = Color.Black.copy(alpha = 0.42f)
-                ) {
-                    Text(
-                        text = tool.badge,
-                        color = Color.White,
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                    )
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = tool.icon,
+                    contentDescription = tool.title,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(44.dp)
+                )
+                if (!tool.badge.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp),
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.background,
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text(
+                            text = tool.badge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
                 }
             }
         }

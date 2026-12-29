@@ -32,6 +32,7 @@ data class LocationInfoData(
     val humidityPct: Int? = null,
     val windSpeedKmh: Double? = null,
     val windDirDeg: Int? = null,
+    val cloudPct: Int? = null,
     val sunrise: String? = null,
     val sunset: String? = null,
     val usAqi: Int? = null,
@@ -40,6 +41,7 @@ data class LocationInfoData(
     val aqiCategory: String? = null,
     val dailyForecast: List<DailyForecastDay> = emptyList(),
     val richDetails: PlaceRichDetails = PlaceRichDetails(),
+    val timezoneId: String? = null,
     val isOfflineFallback: Boolean = false,
     val fetchedAtMs: Long = System.currentTimeMillis()
 )
@@ -202,6 +204,7 @@ object LocationInfoClient {
             humidityPct = weather?.humidityPct,
             windSpeedKmh = weather?.windSpeedKmh,
             windDirDeg = weather?.windDirDeg,
+            cloudPct = weather?.cloudPct,
             sunrise = weather?.sunrise,
             sunset = weather?.sunset,
             usAqi = aqi?.usAqi,
@@ -210,6 +213,7 @@ object LocationInfoClient {
             aqiCategory = aqi?.usAqi?.let { aqiCategoryLabel(it) },
             dailyForecast = weather?.dailyForecast.orEmpty(),
             richDetails = rich,
+            timezoneId = weather?.timezoneId,
             isOfflineFallback = (geo == null && weather == null && aqi == null && !rich.hasAnyExtraInfo),
             fetchedAtMs = System.currentTimeMillis()
         )
@@ -224,8 +228,10 @@ object LocationInfoClient {
         val humidityPct: Int?,
         val windSpeedKmh: Double?,
         val windDirDeg: Int?,
+        val cloudPct: Int?,
         val sunrise: String?,
         val sunset: String?,
+        val timezoneId: String?,
         val dailyForecast: List<DailyForecastDay>
     )
 
@@ -243,7 +249,8 @@ object LocationInfoClient {
         val url = String.format(
             Locale.US,
             "%s%slatitude=%.5f&longitude=%.5f" +
-                "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m,wind_direction_10m" +
+                "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m" +
+                "&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m" +
                 "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,sunrise,sunset" +
                 "&forecast_days=7&timezone=auto",
             base,
@@ -258,7 +265,29 @@ object LocationInfoClient {
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@runCatching null
             val obj = JSONObject(resp.body?.string().orEmpty())
-            val cur = obj.optJSONObject("current") ?: return@runCatching null
+            val timezoneId = obj.optString("timezone").takeIf { it.isNotBlank() && it != "null" }
+            val cur = obj.optJSONObject("current")
+            val hourly = obj.optJSONObject("hourly")
+            if (cur == null && hourly == null) return@runCatching null
+
+            val timesArr = hourly?.optJSONArray("time")
+            val times = if (timesArr != null) List(timesArr.length()) { timesArr.optString(it) } else emptyList()
+            val nowIdx = ExtendedWeatherClient.findCurrentHourIndex(times, timezoneId)
+
+            fun hourlyDouble(key: String): Double? {
+                val arr = hourly?.optJSONArray(key) ?: return null
+                return if (nowIdx in 0 until arr.length() && !arr.isNull(nowIdx)) {
+                    arr.optDouble(nowIdx).takeIf { it.isFinite() }
+                } else null
+            }
+
+            fun hourlyInt(key: String): Int? {
+                val arr = hourly?.optJSONArray(key) ?: return null
+                return if (nowIdx in 0 until arr.length() && !arr.isNull(nowIdx)) {
+                    arr.optInt(nowIdx)
+                } else null
+            }
+
             val daily = obj.optJSONObject("daily")
             val sunriseRaw = daily?.optJSONArray("sunrise")?.optString(0)?.takeIf { it.isNotBlank() }
             val sunsetRaw = daily?.optJSONArray("sunset")?.optString(0)?.takeIf { it.isNotBlank() }
@@ -288,17 +317,37 @@ object LocationInfoClient {
                 }
             }
 
+            val curIsDay = if (cur != null && cur.has("is_day") && !cur.isNull("is_day")) {
+                cur.optInt("is_day") == 1
+            } else null
+
             WeatherPayload(
                 elevationM = if (obj.has("elevation") && !obj.isNull("elevation")) obj.optDouble("elevation") else null,
-                temperatureC = if (cur.has("temperature_2m") && !cur.isNull("temperature_2m")) cur.optDouble("temperature_2m") else null,
-                apparentTempC = if (cur.has("apparent_temperature") && !cur.isNull("apparent_temperature")) cur.optDouble("apparent_temperature") else null,
-                weatherCode = if (cur.has("weather_code") && !cur.isNull("weather_code")) cur.optInt("weather_code") else null,
-                isDay = if (cur.has("is_day") && !cur.isNull("is_day")) cur.optInt("is_day") == 1 else null,
-                humidityPct = if (cur.has("relative_humidity_2m") && !cur.isNull("relative_humidity_2m")) cur.optInt("relative_humidity_2m") else null,
-                windSpeedKmh = if (cur.has("wind_speed_10m") && !cur.isNull("wind_speed_10m")) cur.optDouble("wind_speed_10m") else null,
-                windDirDeg = if (cur.has("wind_direction_10m") && !cur.isNull("wind_direction_10m")) cur.optInt("wind_direction_10m") else null,
+                temperatureC = cur?.takeIf { it.has("temperature_2m") && !it.isNull("temperature_2m") }
+                    ?.optDouble("temperature_2m")?.takeIf { it.isFinite() }
+                    ?: hourlyDouble("temperature_2m"),
+                apparentTempC = cur?.takeIf { it.has("apparent_temperature") && !it.isNull("apparent_temperature") }
+                    ?.optDouble("apparent_temperature")?.takeIf { it.isFinite() }
+                    ?: hourlyDouble("apparent_temperature"),
+                weatherCode = cur?.takeIf { it.has("weather_code") && !it.isNull("weather_code") }
+                    ?.optInt("weather_code")
+                    ?: hourlyInt("weather_code"),
+                isDay = curIsDay,
+                humidityPct = cur?.takeIf { it.has("relative_humidity_2m") && !it.isNull("relative_humidity_2m") }
+                    ?.optInt("relative_humidity_2m")
+                    ?: hourlyInt("relative_humidity_2m"),
+                windSpeedKmh = cur?.takeIf { it.has("wind_speed_10m") && !it.isNull("wind_speed_10m") }
+                    ?.optDouble("wind_speed_10m")?.takeIf { it.isFinite() }
+                    ?: hourlyDouble("wind_speed_10m"),
+                windDirDeg = cur?.takeIf { it.has("wind_direction_10m") && !it.isNull("wind_direction_10m") }
+                    ?.optInt("wind_direction_10m")
+                    ?: hourlyInt("wind_direction_10m"),
+                cloudPct = cur?.takeIf { it.has("cloud_cover") && !it.isNull("cloud_cover") }
+                    ?.optInt("cloud_cover")
+                    ?: hourlyInt("cloud_cover"),
                 sunrise = sunriseRaw?.substringAfter('T')?.take(5),
                 sunset = sunsetRaw?.substringAfter('T')?.take(5),
+                timezoneId = timezoneId,
                 dailyForecast = dailyList
             )
         }

@@ -1416,6 +1416,28 @@ object WeatherRasterEngine {
         return sampleUnifiedSamplesAt(regSamples, globalSamples, payload.centerLon, lat, lon, power = 3.0)
     }
 
+    fun sampleTempCAndCode(
+        payload: WeatherCachePayload,
+        hourOffset: Int,
+        lat: Double,
+        lon: Double
+    ): Pair<Double?, Int?> {
+        val tempC = sampleScalarAt(WeatherOverlayMode.TEMP, payload, hourOffset, lat, lon)
+        val cosMid = cos(lat * PI / 180.0).coerceAtLeast(0.2)
+        val useReg = isInsideRegionalGrid(payload, lat, lon, padFraction = 0.04) || payload.globalGridPoints.isEmpty()
+        val pool = if (useReg) payload.gridPoints else payload.globalGridPoints
+        val nearestPt = pool.minByOrNull { pt ->
+            val dLat = pt.latitude - lat
+            val dLon = wrapDeltaLon(pt.longitude, lon) * cosMid
+            dLat * dLat + dLon * dLon
+        }
+        val code = nearestPt?.let { pt ->
+            val idx = resolveUtcHourIndex(pt.timesIso, hourOffset, pt.timesIso.size)
+            pt.weatherCode.getOrNull(idx)
+        }
+        return tempC to code
+    }
+
     /**
      * Produces an instant Zoom Earth-style spot readout for any tapped coordinate on the map.
      * Recomputed seamlessly as the ruler timeline scrubs.
@@ -1975,7 +1997,7 @@ object WeatherRasterEngine {
         0 -> "Clear"
         1 -> "Mostly clear"
         2 -> "Partly cloudy"
-        3 -> "Cloudy"
+        3 -> "Overcast"
         45, 48 -> "Fog"
         51, 53, 55 -> "Drizzle"
         61, 63, 65 -> "Rain"

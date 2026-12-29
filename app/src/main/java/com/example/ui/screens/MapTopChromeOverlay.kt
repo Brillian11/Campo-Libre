@@ -74,6 +74,7 @@ import com.example.core.TempSubMode
 import com.example.core.WeatherCachePayload
 import com.example.core.WeatherCacheStatus
 import com.example.core.WeatherOverlayMode
+import com.example.core.WeatherRasterEngine
 import com.example.core.WeatherSubModeSelection
 import com.example.core.WeatherUnit
 import com.example.core.WindSubMode
@@ -709,27 +710,32 @@ internal fun BoxScope.MapTopChromeOverlay(
             extendedWeatherReport?.weatherCode,
             extendedWeatherReport?.latitude,
             extendedWeatherReport?.longitude,
-            weatherPayload?.gridPoints,
-            weatherPayload?.globalGridPoints,
+            extendedWeatherReport?.isFromPin,
+            weatherPayload,
             gpsFix?.latitude,
             gpsFix?.longitude,
             cameraCenterLat,
             cameraCenterLon
         ) {
+            val lat = gpsFix?.latitude ?: cameraCenterLat
+            val lon = gpsFix?.longitude ?: cameraCenterLon
             val liveTemp = extendedWeatherReport?.tempC
             val liveCode = extendedWeatherReport?.weatherCode
-            if (liveTemp != null) {
+            val reportNear = extendedWeatherReport != null && (
+                !extendedWeatherReport.isFromPin ||
+                    GeoMath.haversineKm(lat, lon, extendedWeatherReport.latitude, extendedWeatherReport.longitude) <= 25.0
+                )
+            if (liveTemp != null && reportNear) {
                 liveTemp to liveCode
+            } else if (weatherPayload != null) {
+                WeatherRasterEngine.sampleTempCAndCode(
+                    payload = weatherPayload,
+                    hourOffset = 0,
+                    lat = lat,
+                    lon = lon
+                )
             } else {
-                val lat = gpsFix?.latitude ?: cameraCenterLat
-                val lon = gpsFix?.longitude ?: cameraCenterLon
-                val candidates = weatherPayload?.gridPoints.orEmpty() + weatherPayload?.globalGridPoints.orEmpty()
-                val nearest = candidates.minByOrNull {
-                    GeoMath.haversineKm(lat, lon, it.latitude, it.longitude)
-                }
-                val temp = nearest?.tempC?.getOrNull(0)
-                val code = nearest?.weatherCode?.getOrNull(0)
-                temp to code
+                null to null
             }
         }
         MapUnifiedTopBar(

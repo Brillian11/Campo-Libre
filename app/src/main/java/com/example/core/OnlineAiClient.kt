@@ -6,7 +6,8 @@ enum class AskEngineMode(
     val isOnline: Boolean = false
 ) {
     LOCAL_BM25("Offline Library Search", "Search", false),
-    LOCAL_GGUF("Local GGUF Model", "Local AI", false)
+    LOCAL_GGUF("Local GGUF Model", "Local AI", false),
+    CLOUD_API("Cloud AI (API Key)", "Cloud AI", true)
 }
 
 sealed interface OnlineAiUiState {

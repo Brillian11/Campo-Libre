@@ -329,7 +329,7 @@ object ExtendedWeatherClient {
         val aqi = aqiDef.await()
 
         if (fc != null) {
-            val nowIdx = findCurrentHourIndex(fc.hourlyTimesIso)
+            val nowIdx = findCurrentHourIndex(fc.hourlyTimesIso, fc.timezoneId)
             val pressureNow = fc.hourlyPressureHpa.getOrNull(nowIdx) ?: fc.currentPressureHpa
             val pressureLater = fc.hourlyPressureHpa.getOrNull((nowIdx + 3).coerceAtMost(fc.hourlyPressureHpa.lastIndex.coerceAtLeast(0)))
             val pressureTrend = when {
@@ -339,12 +339,13 @@ object ExtendedWeatherClient {
                 else -> "Steady"
             }
             val hourlyAqiAligned = if (aqi != null && aqi.hourlyAqi.isNotEmpty()) {
-                val aqiStart = findCurrentHourIndex(aqi.hourlyTimesIso)
+                val aqiStart = findCurrentHourIndex(aqi.hourlyTimesIso, fc.timezoneId)
                 List(fc.hourlyTimesIso.size) { i ->
                     aqi.hourlyAqi.getOrNull(aqiStart + i - nowIdx)
                 }
             } else emptyList()
 
+            val fallbackDay = isLocalDaytime(fc.timezoneId)
             ExtendedWeatherReport(
                 latitude = lat,
                 longitude = lon,
@@ -355,7 +356,7 @@ object ExtendedWeatherClient {
                 tempC = fc.currentTempC ?: fc.hourlyTempC.getOrNull(nowIdx),
                 apparentTempC = fc.currentApparentC ?: fc.hourlyApparentC.getOrNull(nowIdx),
                 weatherCode = fc.currentCode ?: fc.hourlyWeatherCode.getOrNull(nowIdx),
-                isDay = fc.currentIsDay,
+                isDay = fc.currentIsDay ?: fallbackDay,
                 humidityPct = fc.currentHumidityPct ?: fc.hourlyHumidityPct.getOrNull(nowIdx),
                 dewPointC = fc.hourlyDewPointC.getOrNull(nowIdx),
                 pressureHpa = pressureNow,
@@ -388,6 +389,7 @@ object ExtendedWeatherClient {
                 hourlyWeatherCode = fc.hourlyWeatherCode,
                 hourlyAqi = hourlyAqiAligned,
                 dailyForecast = fc.dailyForecast,
+                timezoneId = fc.timezoneId,
                 isOfflineFallback = false,
                 fetchedAtMs = System.currentTimeMillis()
             )
@@ -399,6 +401,7 @@ object ExtendedWeatherClient {
             val nearestAqi = fallbackPayload?.aqiPoints?.minByOrNull {
                 GeoMath.haversineKm(lat, lon, it.latitude, it.longitude)
             }
+            val utcNowIdx = findCurrentHourIndex(nearest?.timesIso.orEmpty(), "GMT")
             ExtendedWeatherReport(
                 latitude = lat,
                 longitude = lon,
@@ -406,14 +409,16 @@ object ExtendedWeatherClient {
                 sourceTitle = sourceTitle,
                 placeName = geo?.shortName,
                 addressLine = geo?.fullAddress,
-                tempC = nearest?.tempC?.firstOrNull(),
-                weatherCode = nearest?.weatherCode?.firstOrNull(),
-                humidityPct = nearest?.humidityPct?.firstOrNull(),
-                pressureHpa = nearest?.pressureHpa?.firstOrNull(),
-                windSpeedKmh = nearest?.windKmh?.firstOrNull(),
-                windDirDeg = nearest?.windDirDeg?.firstOrNull(),
-                cloudPct = nearest?.cloudPct?.firstOrNull(),
-                uvIndex = nearest?.uvIndex?.firstOrNull(),
+                tempC = nearest?.tempC?.getOrNull(utcNowIdx) ?: nearest?.tempC?.firstOrNull(),
+                apparentTempC = nearest?.apparentTempC?.getOrNull(utcNowIdx),
+                weatherCode = nearest?.weatherCode?.getOrNull(utcNowIdx) ?: nearest?.weatherCode?.firstOrNull(),
+                isDay = isLocalDaytime(fallbackPayload?.timezoneId),
+                humidityPct = nearest?.humidityPct?.getOrNull(utcNowIdx) ?: nearest?.humidityPct?.firstOrNull(),
+                pressureHpa = nearest?.pressureHpa?.getOrNull(utcNowIdx) ?: nearest?.pressureHpa?.firstOrNull(),
+                windSpeedKmh = nearest?.windKmh?.getOrNull(utcNowIdx) ?: nearest?.windKmh?.firstOrNull(),
+                windDirDeg = nearest?.windDirDeg?.getOrNull(utcNowIdx) ?: nearest?.windDirDeg?.firstOrNull(),
+                cloudPct = nearest?.cloudPct?.getOrNull(utcNowIdx) ?: nearest?.cloudPct?.firstOrNull(),
+                uvIndex = nearest?.uvIndex?.getOrNull(utcNowIdx) ?: nearest?.uvIndex?.firstOrNull(),
                 usAqi = nearestAqi?.usAqi,
                 pm25 = nearestAqi?.pm25,
                 pm10 = nearestAqi?.pm10,
@@ -428,25 +433,50 @@ object ExtendedWeatherClient {
                 hourlyPressureHpa = nearest?.pressureHpa.orEmpty(),
                 hourlyUvIndex = nearest?.uvIndex.orEmpty(),
                 hourlyWeatherCode = nearest?.weatherCode.orEmpty(),
+                timezoneId = fallbackPayload?.timezoneId,
                 isOfflineFallback = true,
                 fetchedAtMs = fallbackPayload?.fetchedAtMs ?: System.currentTimeMillis()
             )
         }
     }
 
-    private fun findCurrentHourIndex(timesIso: List<String>): Int {
+    private fun resolveTimeZoneOrDefault(tzId: String?): java.util.TimeZone {
+        val candidate = tzId?.trim().orEmpty()
+        if (candidate.isNotBlank() && candidate != "null") {
+            val tz = java.util.TimeZone.getTimeZone(candidate)
+            if (tz.id.equals(candidate, ignoreCase = true) ||
+                candidate.equals("GMT", ignoreCase = true) ||
+                candidate.equals("UTC", ignoreCase = true) ||
+                candidate.startsWith("GMT", ignoreCase = true) ||
+                candidate.startsWith("UTC", ignoreCase = true)
+            ) {
+                return tz
+            }
+        }
+        return java.util.TimeZone.getDefault()
+    }
+
+    private fun isLocalDaytime(tzId: String?): Boolean {
+        val cal = java.util.Calendar.getInstance(resolveTimeZoneOrDefault(tzId))
+        return cal.get(java.util.Calendar.HOUR_OF_DAY) in 6..17
+    }
+
+    internal fun findCurrentHourIndex(timesIso: List<String>, timezoneId: String? = null): Int {
         if (timesIso.isEmpty()) return 0
-        val nowHourPrefix = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH", Locale.US)
-            .format(java.util.Date())
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH", Locale.US).apply {
+            timeZone = resolveTimeZoneOrDefault(timezoneId)
+        }
+        val nowHourPrefix = fmt.format(java.util.Date())
         val exact = timesIso.indexOfFirst { it.startsWith(nowHourPrefix) }
         return if (exact >= 0) exact else 0
     }
 
     private data class RawForecast(
+        val timezoneId: String?,
         val currentTempC: Double?,
         val currentApparentC: Double?,
         val currentCode: Int?,
-        val currentIsDay: Boolean,
+        val currentIsDay: Boolean?,
         val currentHumidityPct: Int?,
         val currentPressureHpa: Double?,
         val currentWindKmh: Double?,
@@ -497,6 +527,7 @@ object ExtendedWeatherClient {
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return@runCatching null
             val obj = JSONObject(resp.body?.string().orEmpty())
+            val timezoneId = obj.optString("timezone").takeIf { it.isNotBlank() && it != "null" }
             val cur = obj.optJSONObject("current")
             val hourly = obj.optJSONObject("hourly") ?: return@runCatching null
             val timesArr = hourly.optJSONArray("time") ?: return@runCatching null
@@ -527,10 +558,11 @@ object ExtendedWeatherClient {
             }
 
             RawForecast(
+                timezoneId = timezoneId,
                 currentTempC = cur?.optDoubleOrNull("temperature_2m"),
                 currentApparentC = cur?.optDoubleOrNull("apparent_temperature"),
                 currentCode = cur?.optIntOrNull("weather_code"),
-                currentIsDay = cur?.optInt("is_day", 1) != 0,
+                currentIsDay = cur?.optIntOrNull("is_day")?.let { it != 0 },
                 currentHumidityPct = cur?.optIntOrNull("relative_humidity_2m"),
                 currentPressureHpa = cur?.optDoubleOrNull("pressure_msl"),
                 currentWindKmh = cur?.optDoubleOrNull("wind_speed_10m"),

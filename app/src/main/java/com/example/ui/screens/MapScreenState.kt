@@ -45,6 +45,7 @@ import com.example.core.RouteManeuver
 import com.example.core.RouteProfile
 import com.example.core.RouteState
 import com.example.core.RulerMetrics
+import com.example.core.SpotWeatherSnapshot
 import com.example.core.TempSearchPin
 import com.example.core.TrafficSnapshot
 import com.example.core.TrackFollowerEngine
@@ -268,6 +269,7 @@ internal class MapScreenState(
     var showCoordinateGridOverlay by mutableStateOf(false)
     var showCrosshairOverlay by mutableStateOf(false)
     var showWeatherSheet by mutableStateOf(false)
+    var weatherSheetInitialExpanded by mutableStateOf(false)
     var showAllLegendsDialog by mutableStateOf(false)
     var weatherStackExpanded by mutableStateOf(false)
     var hasOpenedWeatherStackOnce by mutableStateOf(false)
@@ -577,6 +579,7 @@ internal class MapScreenState(
                             aqiFetchedAtMs = prev?.aqiFetchedAtMs ?: 0L,
                             radarFetchedAtMs = prev?.radarFetchedAtMs ?: 0L,
                             hazardsFetchedAtMs = prev?.hazardsFetchedAtMs ?: 0L,
+                            timezoneId = prev?.timezoneId,
                             isFromCache = false
                         )
                         weatherPayload = partial
@@ -599,6 +602,7 @@ internal class MapScreenState(
                             aqiFetchedAtMs = prev?.aqiFetchedAtMs ?: 0L,
                             radarFetchedAtMs = prev?.radarFetchedAtMs ?: 0L,
                             hazardsFetchedAtMs = prev?.hazardsFetchedAtMs ?: 0L,
+                            timezoneId = prev?.timezoneId,
                             isFromCache = false
                         )
                         weatherPayload = partial
@@ -612,6 +616,7 @@ internal class MapScreenState(
                     fetched.rainViewerFrames.isNotEmpty()
                 if (hasAnyFresh) {
                     val prev = weatherPayload
+                    val resolvedTz = fetched.timezoneId ?: prev?.timezoneId
                     val merged = WeatherCachePayload(
                         gridPoints = fetched.gridPoints.ifEmpty { prev?.gridPoints.orEmpty() },
                         globalGridPoints = fetched.globalGridPoints.ifEmpty { prev?.globalGridPoints.orEmpty() },
@@ -627,12 +632,15 @@ internal class MapScreenState(
                         aqiFetchedAtMs = if (fetched.aqiFetchedAtMs > 0L) fetched.aqiFetchedAtMs else (prev?.aqiFetchedAtMs ?: 0L),
                         radarFetchedAtMs = if (fetched.radarFetchedAtMs > 0L) fetched.radarFetchedAtMs else (prev?.radarFetchedAtMs ?: 0L),
                         hazardsFetchedAtMs = if (fetched.hazardsFetchedAtMs > 0L) fetched.hazardsFetchedAtMs else (prev?.hazardsFetchedAtMs ?: 0L),
+                        timezoneId = resolvedTz,
                         isFromCache = false
                     )
                     weatherPayload = merged
                     if (weatherAutoCacheEnabled || force) {
                         WeatherCacheStore.save(context, merged)
                     }
+                    com.example.widgets.WidgetSnapshotStore.saveLocationTimezone(context, resolvedTz)
+                    com.example.widgets.WidgetSnapshotStore.notifyWeatherSynced()
                     weatherCacheStatus = WeatherCacheStore.getStatus(context, merged)
                     if (force) onNotify("Weather & hazard data cached offline")
                 } else if (force) {
@@ -674,6 +682,26 @@ internal class MapScreenState(
                     fallbackPayload = weatherPayload
                 )
                 extendedWeatherReport = report
+                if (!isFromPin && !report.isOfflineFallback && report.tempC != null) {
+                    com.example.widgets.WidgetSnapshotStore.saveSpotWeather(
+                        context,
+                        SpotWeatherSnapshot(
+                            latitude = lat,
+                            longitude = lon,
+                            forecastBaseUrl = resolvedUrl,
+                            tempC = report.tempC,
+                            apparentTempC = report.apparentTempC,
+                            weatherCode = report.weatherCode,
+                            isDay = report.isDay,
+                            humidityPct = report.humidityPct,
+                            windSpeedKmh = report.windSpeedKmh,
+                            windDirDeg = report.windDirDeg,
+                            cloudPct = report.cloudPct,
+                            timezoneId = report.timezoneId,
+                            fetchedAtMs = report.fetchedAtMs
+                        )
+                    )
+                }
             } catch (ce: CancellationException) {
                 throw ce
             } finally {
@@ -716,17 +744,42 @@ internal class MapScreenState(
             elevationSource = if (isFromGps && gpsFix?.hasAltitude == true) "GPS" else "Loading"
         )
         scope.launch {
+            val resolvedUrl = weatherDataSource.resolveForecastUrl(weatherCustomSourceUrl)
             val fetched = LocationInfoClient.fetch(
                 lat = lat,
                 lon = lon,
                 isFromGps = isFromGps,
                 sourceTitle = title,
                 gpsFix = if (isFromGps) gpsFix else null,
-                forecastBaseUrl = weatherDataSource.resolveForecastUrl(weatherCustomSourceUrl),
+                forecastBaseUrl = resolvedUrl,
                 wikipediaTag = effectiveWiki,
                 imageHintUrl = effectiveImg
             )
             locationInfoData = fetched
+            val nearGps = isFromGps || (gpsFix != null && GeoMath.haversineKm(gpsFix.latitude, gpsFix.longitude, lat, lon) <= 15.0)
+            if (nearGps && !fetched.isOfflineFallback && fetched.temperatureC != null) {
+                com.example.widgets.WidgetSnapshotStore.saveSpotWeather(
+                    context,
+                    SpotWeatherSnapshot(
+                        latitude = lat,
+                        longitude = lon,
+                        forecastBaseUrl = resolvedUrl,
+                        tempC = fetched.temperatureC,
+                        apparentTempC = fetched.apparentTempC,
+                        weatherCode = fetched.weatherCode,
+                        isDay = fetched.isDay,
+                        humidityPct = fetched.humidityPct,
+                        windSpeedKmh = fetched.windSpeedKmh,
+                        windDirDeg = fetched.windDirDeg?.toDouble(),
+                        cloudPct = fetched.cloudPct,
+                        timezoneId = fetched.timezoneId,
+                        fetchedAtMs = fetched.fetchedAtMs
+                    )
+                )
+            } else if (nearGps && !fetched.timezoneId.isNullOrBlank()) {
+                com.example.widgets.WidgetSnapshotStore.saveLocationTimezone(context, fetched.timezoneId)
+                com.example.widgets.WidgetSnapshotStore.notifyWeatherSynced()
+            }
             isLoadingLocationInfo = false
         }
     }

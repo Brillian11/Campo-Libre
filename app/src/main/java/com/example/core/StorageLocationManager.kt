@@ -163,17 +163,27 @@ object StorageLocationManager {
                 sourceFile.name
             ) ?: error("Could not create file in selected folder")
 
-            context.contentResolver.openOutputStream(createdUri)?.use { out ->
-                sourceFile.inputStream().use { input ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val read = input.read(buf)
-                        if (read <= 0) break
-                        out.write(buf, 0, read)
+            val prevPriority = runCatching { android.os.Process.getThreadPriority(android.os.Process.myTid()) }.getOrNull()
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+            try {
+                context.contentResolver.openOutputStream(createdUri)?.use { rawOut ->
+                    java.io.BufferedOutputStream(rawOut, 256 * 1024).use { out ->
+                        java.io.BufferedInputStream(sourceFile.inputStream(), 256 * 1024).use { input ->
+                            val buf = ByteArray(256 * 1024)
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                out.write(buf, 0, read)
+                            }
+                            out.flush()
+                        }
                     }
-                    out.flush()
+                } ?: error("Selected folder rejected file write")
+            } finally {
+                if (prevPriority != null) {
+                    runCatching { android.os.Process.setThreadPriority(prevPriority) }
                 }
-            } ?: error("Selected folder rejected file write")
+            }
             createdUri
         }
 
